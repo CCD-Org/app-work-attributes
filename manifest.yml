@@ -1,0 +1,59 @@
+# Work attributes - atrybut pracy przy logowaniu czasu (Story FRG-5).
+# Opcje: konfiguracja calej instancji (strona administracyjna, Forge storage); atrybut = wlasciwosc worklogu "work-attribute".
+# Log work (with category) obok natywnego Log work; panel zgloszenia; eksport worklogow (strona Apps).
+# Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
+modules:
+  jira:issueAction:
+    - key: log-work-attribute
+      title: Log work (with category)
+      resource: log-work
+      resolver:
+        function: resolver
+      render: native
+  jira:issuePanel:
+    - key: work-attributes-panel
+      title: Work log categories
+      icon: resource:icons;clock.svg
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+  jira:adminPage:
+    - key: work-attributes-admin
+      title: Work attributes
+      resource: admin
+      resolver:
+        function: resolver
+      render: native
+  jira:globalPage:
+    - key: worklog-export
+      title: Worklog export
+      resource: export
+      resolver:
+        function: resolver
+      render: native
+      layout: basic
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: log-work
+    path: src/frontend/log-work.jsx
+  - key: panel
+    path: src/frontend/panel.jsx
+  - key: admin
+    path: src/frontend/admin.jsx
+  - key: export
+    path: src/frontend/export.jsx
+  - key: icons
+    path: icons
+app:
+  id: ari:cloud:ecosystem::app/220bd67c-0611-4c50-8be2-2cc1d954f5bf
+  runtime:
+    name: nodejs22.x
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
