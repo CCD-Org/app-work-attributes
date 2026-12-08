@@ -1,0 +1,28 @@
+name: release-cut
+run-name: "release-cut ${{ inputs.version }} [${{ inputs.correlation_id }}]"
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "cut | patch", required: true}
+      branch: {description: "release/X.Y", required: true}
+      sha: {description: "commit", required: true}
+      version: {description: "X.Y.Z", required: true}
+      fv: {description: "Fix Version", required: true}
+      release_key: {description: "klucz Release w Jira", required: true}
+      correlation_id: {description: "identyfikator uruchomienia (orkiestrator)", required: true}
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  cut:
+    uses: __ORG__/platform/.github/workflows/release-cut.yml@main
+    with:
+      mode: ${{ inputs.mode }}
+      branch: ${{ inputs.branch }}
+      sha: ${{ inputs.sha }}
+      version: ${{ inputs.version }}
+      fv: ${{ inputs.fv }}
+      release_key: ${{ inputs.release_key }}
+      correlation_id: ${{ inputs.correlation_id }}
+    secrets: inherit

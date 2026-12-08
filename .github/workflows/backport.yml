@@ -1,0 +1,11 @@
+name: backport
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backport:
+    uses: __ORG__/platform/.github/workflows/backport.yml@main
+    secrets: inherit

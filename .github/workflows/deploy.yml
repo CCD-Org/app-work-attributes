@@ -1,0 +1,38 @@
+name: deploy
+run-name: "deploy ${{ inputs.environment }} ${{ inputs.version }} ${{ inputs.mode }} [${{ inputs.correlation_id }}]"
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [uat, prod]
+        required: true
+      version: {description: "X.Y.Z (puste przy rollback)", required: false, default: ""}
+      release_key: {description: "klucz Release w Jira", required: false, default: ""}
+      mode:
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      simulate_failure:
+        type: choice
+        options: ["false", "true"]
+        default: "false"
+      correlation_id: {description: "identyfikator uruchomienia (orkiestrator)", required: false, default: "manual"}
+permissions:
+  contents: read
+  deployments: write
+  id-token: write
+  attestations: read
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    uses: __ORG__/platform/.github/workflows/deploy.yml@main
+    with:
+      environment: ${{ inputs.environment }}
+      version: ${{ inputs.version }}
+      release_key: ${{ inputs.release_key }}
+      mode: ${{ inputs.mode }}
+      simulate_failure: ${{ inputs.simulate_failure }}
+    secrets: inherit

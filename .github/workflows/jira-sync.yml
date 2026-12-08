@@ -1,0 +1,11 @@
+name: jira-sync
+on:
+  pull_request:
+    types: [opened, reopened, closed]
+    branches: [main, "release/**"]
+permissions:
+  contents: read
+jobs:
+  sync:
+    uses: __ORG__/platform/.github/workflows/jira-sync.yml@main
+    secrets: inherit

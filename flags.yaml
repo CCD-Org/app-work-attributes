@@ -1,0 +1,2 @@
+# Feature flags per srodowisko; issue = zadanie Jira schowane za flaga (bramka sprawdza, ze uat i prod = false).
+flags: {}

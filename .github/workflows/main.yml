@@ -1,0 +1,13 @@
+name: main
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+jobs:
+  build-test:
+    uses: __ORG__/platform/.github/workflows/build-test.yml@main
+    secrets: inherit
