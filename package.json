@@ -1,0 +1,20 @@
+{
+  "name": "app-work-attributes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Forge: atrybut pracy przy logowaniu czasu (opcje admina dla calej instancji) i eksport worklogow",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "overrides": {
+    "prosemirror-view": "^1.42.3"
+  }
+}

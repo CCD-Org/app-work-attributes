@@ -1,13 +1,21 @@
 # app-work-attributes
 
-Komponent zespolu **FRG** na platformie CI/CD (symulacja). 1 komponent = 1 repo.
+Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platforme CI/CD (Story FRG-5).
 
-Zasady:
-- zmiany tylko przez PR do `main`, **tytul PR z kluczem Story lub Bug** (np. `CICD-12 Dodanie walidacji`), squash merge;
-- merge do `main` -> (fake) deploy na TEST i zadanie w Jira -> Ready for Test;
-- wydanie (UAT/PROD) steruje zadanie Release w Jira (platforma odcina `release/X.Y` z `main`);
-- poprawka do wydania: PR do `main` + etykieta `backport release/X.Y` (bot zrobi PR do galezi wydania);
-- niegotowa funkcja przed odcieciem: etykieta `behind-flag` na zadaniu + flaga w `flags.yaml` wylaczona dla uat i prod;
-- `VERSION` = MAJOR.MINOR nastepnego wydania (po odcieciu bot podbija);
-- `api.json` - operacje udostepniane innym; `contracts/<dostawca>.json` - operacje uzywane od dostawcy;
-- `migrations/YYYYMMDDHHMM_opis.sql` - tylko expand/contract (DROP/RENAME wymaga etykiety `contract-phase`).
+**Work attributes** - atrybut pracy przy logowaniu czasu, z listy opcji zdefiniowanej dla calej instancji Jira.
+
+| Modul | Gdzie | Co |
+|---|---|---|
+| `jira:issueAction` | zgloszenie - More actions (...) | **Log work (with category)**: czas, data/godzina, atrybut, opis; obok natywnego Log work |
+| `jira:issuePanel` | zgloszenie | **Work log categories**: worklogi z atrybutem, uzupelnienie brakujacego (np. czas zalogowany natywnie) |
+| `jira:adminPage` | Ustawienia - Apps | **Work attributes**: opcje (dodaj, zmien nazwe, wylacz/wlacz) i przelacznik "wymagany" - tylko administratorzy Jira |
+| `jira:globalPage` | Apps | **Worklog export**: zakres dat, projekt, atrybut -> CSV (do skopiowania) i tabela, sumy per atrybut |
+
+- opcje w Forge storage (jedna konfiguracja na instancje); opcje sie **wylacza, nie usuwa** - stare worklogi i eksport zachowuja etykiete,
+  zmiana nazwy zmienia etykiete takze w eksporcie (atrybut zapisany po stalym `id`)
+- atrybut = wlasciwosc worklogu `work-attribute` (`{id, label}`), zapisywana w tym samym wywolaniu co worklog - dostepna tez przez REST
+  (`/rest/api/3/issue/{key}/worklog?expand=properties`)
+- wszystkie wywolania Jira w imieniu uzytkownika (`asUser`) - uprawnienia Jira (log work, edycja worklogu, ADMINISTER) obowiazuja
+- worklogi zalogowane natywnie / z innych aplikacji maja w eksporcie atrybut `(none)`
+- eksport zbiorczy, bez limitu zgloszen: `/worklog/updated` (id zmienionych od daty "od" minus 31 dni zapasu) -> `/worklog/list` (1000 naraz) -> zgloszenia (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres"; worklogi zmienione w ostatniej minucie Jira zwraca dopiero po chwili; CSV z ochrona przed formulami (Excel)
+- srodowiska: TEST -> Forge `development`, UAT -> `staging`, PROD -> `production`; testy logiki: `npm test`
