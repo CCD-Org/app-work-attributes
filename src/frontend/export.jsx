@@ -59,7 +59,7 @@ const App = () => {
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {data && (
         <Stack space="space.150">
-          {data.truncated && <SectionMessage appearance="warning"><Text>Limited to the first 200 issues - narrow the filter.</Text></SectionMessage>}
+          <Text>{`Scanned ${data.scanned} worklogs changed since the start of the range (incl. a 31-day margin for back-dated entries).`}</Text>
           <Text>{`${data.rows.length} worklogs, ${hours(data.rows.reduce((s, r) => s + r.seconds, 0))} h: `
             + data.totals.map((t) => `${t.attribute} ${hours(t.seconds)} h`).join(', ')}</Text>
           <Tabs id="out">

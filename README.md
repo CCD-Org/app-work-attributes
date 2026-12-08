@@ -17,5 +17,5 @@ Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platfor
   (`/rest/api/3/issue/{key}/worklog?expand=properties`)
 - wszystkie wywolania Jira w imieniu uzytkownika (`asUser`) - uprawnienia Jira (log work, edycja worklogu, ADMINISTER) obowiazuja
 - worklogi zalogowane natywnie / z innych aplikacji maja w eksporcie atrybut `(none)`
-- eksport: do 200 zgloszen na zapytanie; CSV z ochrona przed formulami (Excel)
+- eksport zbiorczy, bez limitu zgloszen: `/worklog/updated` (id zmienionych od daty "od" minus 31 dni zapasu) -> `/worklog/list` (1000 naraz) -> zgloszenia (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres"; worklogi zmienione w ostatniej minucie Jira zwraca dopiero po chwili; CSV z ochrona przed formulami (Excel)
 - srodowiska: TEST -> Forge `development`, UAT -> `staging`, PROD -> `production`; testy logiki: `npm test`

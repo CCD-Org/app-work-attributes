@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PROPERTY_KEY, attributeOf, csvCell, exportRows, formatDuration, parseDuration, slugId, startedAt, toCsv, totals,
+  PROPERTY_KEY, attributeOf, chunks, csvCell, exportRows, sinceMs, formatDuration, parseDuration, slugId, startedAt, toCsv, totals,
   validateConfig, worklogRequest,
 } from '../src/lib/attributes.js';
 
@@ -10,8 +10,8 @@ const CFG = { required: true, options: [
   { id: 'meetings', label: 'Meetings', active: true },
   { id: 'support', label: 'Support', active: false },
 ] };
-const wl = (id, started, seconds, attr) => ({
-  id, started, timeSpentSeconds: seconds, author: { displayName: 'Ann' },
+const wl = (id, started, seconds, attr, issueId = 10001) => ({
+  id, issueId, started, timeSpentSeconds: seconds, author: { displayName: 'Ann' },
   properties: attr ? [{ key: PROPERTY_KEY, value: attr }] : [],
 });
 
@@ -64,20 +64,35 @@ test('attribute label: current name by id, stored label when option is gone, (no
   assert.deepEqual(attributeOf(wl(1, '', 0), renamed), { id: '', label: '(none)' });
 });
 
-test('export: date range, attribute filter incl. none, totals and safe CSV', () => {
-  const issue = { key: 'CCD-1', summary: 'Login, "fast"', project: 'CCD' };
+test('export: date range, project and attribute filters (incl. none), sorted; totals and safe CSV', () => {
+  const issues = {
+    10001: { key: 'CCD-1', summary: 'Login, "fast"', project: 'CCD' },
+    10002: { key: 'CCD2-3', summary: 'Orders', project: 'CCD2' },
+  };
   const logs = [
-    wl(1, '2026-12-01T09:00:00.000+0100', 3600, { id: 'development' }),
     wl(2, '2026-12-05T09:00:00.000+0100', 1800, { id: 'meetings' }),
+    wl(1, '2026-12-01T09:00:00.000+0100', 3600, { id: 'development' }),
     wl(3, '2026-12-06T09:00:00.000+0100', 900),
     wl(4, '2026-11-30T09:00:00.000+0100', 600, { id: 'development' }),
+    wl(5, '2026-12-02T09:00:00.000+0100', 1200, { id: 'development' }, 10002),
+    wl(6, '2026-12-03T09:00:00.000+0100', 300, null, 99999),   // zgloszenie spoza filtra projektu / bez dostepu
   ];
-  const rows = exportRows(issue, logs, CFG, { from: '2026-12-01', to: '2026-12-31' });
-  assert.deepEqual(rows.map((r) => r.attribute), ['Development', 'Meetings', '(none)']);
-  assert.equal(exportRows(issue, logs, CFG, { from: '2026-12-01', to: '2026-12-31', attributeId: 'none' }).length, 1);
-  assert.deepEqual(totals(rows)[0], { attribute: 'Development', seconds: 3600 });
+  const range = { from: '2026-12-01', to: '2026-12-31' };
+  const rows = exportRows(logs, issues, CFG, range);
+  assert.deepEqual(rows.map((r) => `${r.issue} ${r.attribute}`),
+    ['CCD-1 Development', 'CCD2-3 Development', 'CCD-1 Meetings', 'CCD-1 (none)']);
+  assert.deepEqual(exportRows(logs, issues, CFG, { ...range, project: 'CCD2' }).map((r) => r.issue), ['CCD2-3']);
+  assert.equal(exportRows(logs, issues, CFG, { ...range, attributeId: 'none' }).length, 1);
+  assert.deepEqual(totals(rows)[0], { attribute: 'Development', seconds: 4800 });
   const csv = toCsv(rows);
   assert.ok(csv.startsWith('Issue,Summary,Project,Author,Started,Time spent (h),Seconds,Attribute,Comment\r\n'));
   assert.ok(csv.includes('"Login, ""fast"""'));
   assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
+});
+
+test('bulk export helpers: search starts 31 days before the range; batches of 1000', () => {
+  assert.equal(new Date(sinceMs('2026-12-01')).toISOString(), '2026-10-31T00:00:00.000Z');
+  const ids = Array.from({ length: 2500 }, (_, i) => i);
+  assert.deepEqual(chunks(ids, 1000).map((c) => c.length), [1000, 1000, 500]);
+  assert.deepEqual(chunks([], 1000), []);
 });

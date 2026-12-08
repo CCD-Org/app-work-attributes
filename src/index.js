@@ -2,12 +2,12 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import {
-  DEFAULT_CONFIG, PROPERTY_KEY, activeOptions, attributeOf, exportRows, formatDuration, toCsv, totals, validateConfig,
-  worklogRequest,
+  DEFAULT_CONFIG, ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, activeOptions, attributeOf, chunks, exportRows, formatDuration,
+  inRange, sinceMs, toCsv, totals, validateConfig, worklogRequest,
 } from './lib/attributes';
 
 const CONFIG_KEY = 'config';
-const MAX_EXPORT_ISSUES = 200;
+const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
 
 const resolver = new Resolver();
 
@@ -102,39 +102,45 @@ resolver.define('setAttribute', safe(async ({ payload, context }) => {
   return { ok: true };
 }));
 
-// --- eksport (strona globalna)
+// --- eksport (strona globalna): zbiorczo, bez limitu liczby zgloszen
 resolver.define('exportWorklogs', safe(async ({ payload }) => {
+  const t0 = Date.now();
   const { from, to, project, attributeId } = payload || {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
     return { error: 'Choose a valid date range' };
   }
   const cfg = await loadConfig();
-  const clauses = [`worklogDate >= "${from}"`, `worklogDate <= "${to}"`];
-  if (project) clauses.push(`project = "${String(project).replace(/"/g, '')}"`);
-  const jql = `${clauses.join(' AND ')} ORDER BY key ASC`;
-  const issues = [];
-  let next;
-  do {
-    const page = next
-      ? await jira('GET', route`/rest/api/3/search/jql?jql=${jql}&fields=summary,project&maxResults=100&nextPageToken=${next}`)
-      : await jira('GET', route`/rest/api/3/search/jql?jql=${jql}&fields=summary,project&maxResults=100`);
-    issues.push(...(page.issues || []));
-    next = page.nextPageToken;
-  } while (next && issues.length < MAX_EXPORT_ISSUES);
-  const rows = [];
-  for (let i = 0; i < issues.length; i += 10) {
-    const batch = await Promise.all(issues.slice(i, i + 10).map(async (is) => {
-      const r = await jira('GET', route`/rest/api/3/issue/${is.key}/worklog?expand=properties&maxResults=5000`);
-      return exportRows({ key: is.key, summary: is.fields.summary, project: is.fields.project?.key },
-        r.worklogs || [], cfg, { from, to, attributeId });
-    }));
-    rows.push(...batch.flat());
+  const over = () => Date.now() - t0 > TIME_BUDGET_MS;
+  // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
+  const ids = [];
+  let since = sinceMs(from);
+  for (;;) {
+    const page = await jira('GET', route`/rest/api/3/worklog/updated?since=${since}`);
+    ids.push(...(page.values || []).map((v) => v.worklogId));
+    if (page.lastPage || !page.values?.length || over()) break;
+    since = page.until;
   }
-  rows.sort((a, b) => String(a.started).localeCompare(String(b.started)) || a.issue.localeCompare(b.issue));
-  return {
-    rows, csv: toCsv(rows), totals: totals(rows), truncated: issues.length >= MAX_EXPORT_ISSUES,
-    options: cfg.options,
-  };
+  if (over()) return { error: 'Too many worklogs changed since this date to export in one go - choose a shorter range' };
+  // 2) worklogi z atrybutem, do 1000 w jednym zapytaniu; od razu filtr zakresu dat
+  const worklogs = [];
+  for (const batch of chunks(ids, LIST_BATCH)) {
+    const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids: batch });
+    worklogs.push(...(list || []).filter((w) => inRange(w, from, to)));
+    if (over()) return { error: 'Export took too long - choose a shorter range' };
+  }
+  // 3) zgloszenia (klucz, tytul, projekt) dla worklogow z zakresu, 100 w jednym zapytaniu JQL
+  const issues = {};
+  const issueIds = [...new Set(worklogs.map((w) => String(w.issueId)))];
+  const filter = project ? ` AND project = "${String(project).replace(/"/g, '')}"` : '';
+  for (const batch of chunks(issueIds, ISSUE_BATCH)) {
+    const r = await jira('POST', route`/rest/api/3/search/jql`, {
+      jql: `id in (${batch.join(',')})${filter}`, fields: ['summary', 'project'], maxResults: ISSUE_BATCH,
+    });
+    for (const is of r.issues || []) issues[is.id] = { key: is.key, summary: is.fields.summary, project: is.fields.project?.key };
+    if (over()) return { error: 'Export took too long - choose a shorter range or a project' };
+  }
+  const rows = exportRows(worklogs, issues, cfg, { from, to, attributeId, project: project || '' });
+  return { rows, csv: toCsv(rows), totals: totals(rows), scanned: ids.length, options: cfg.options };
 }));
 
 export const handler = resolver.getDefinitions();

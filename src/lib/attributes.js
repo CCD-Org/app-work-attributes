@@ -131,15 +131,42 @@ export function toCsv(rows) {
   return `${lines.join('\r\n')}\r\n`;
 }
 
-/** Worklogi zgloszenia -> wiersze eksportu z zakresu dat [from, to] (po dacie "started") i filtra atrybutu. */
-export function exportRows(issue, worklogs, cfg, { from, to, attributeId } = {}) {
-  return worklogs.map((w) => ({ w, a: attributeOf(w, cfg), day: String(w.started || '').slice(0, 10) }))
-    .filter(({ day }) => (!from || day >= from) && (!to || day <= to))
+// --- eksport zbiorczy: /worklog/updated (id zmienionych worklogow) -> /worklog/list (do 1000 naraz) -> zgloszenia
+export const LIST_BATCH = 1000;      // limit POST /rest/api/3/worklog/list
+export const ISSUE_BATCH = 100;      // id in (...) w jednym zapytaniu JQL
+export const SINCE_MARGIN_DAYS = 31; // worklog z data "started" wczesniejsza niz zapis (logowanie wstecz) - zapas
+
+/** Poczatek wyszukiwania /worklog/updated (ms): "from" minus zapas - worklog nie moze byc zmieniony przed utworzeniem,
+ * ale moze byc utworzony z data rozpoczecia w przyszlosci, wiec zapas obejmuje tez to. */
+export function sinceMs(from, marginDays = SINCE_MARGIN_DAYS) {
+  return Date.parse(`${from}T00:00:00Z`) - marginDays * 86400000;
+}
+
+export function chunks(items, size) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** Dzien worklogu z "started" (data w strefie autora wpisu, jak w Jira). */
+export const dayOf = (w) => String(w.started || '').slice(0, 10);
+
+export function inRange(w, from, to) {
+  const d = dayOf(w);
+  return (!from || d >= from) && (!to || d <= to);
+}
+
+/** Worklogi (z expand=properties) + zgloszenia {id: {key, summary, project}} -> wiersze eksportu po filtrach. */
+export function exportRows(worklogs, issues, cfg, { from, to, attributeId, project } = {}) {
+  return worklogs.filter((w) => inRange(w, from, to))
+    .map((w) => ({ w, a: attributeOf(w, cfg), issue: issues[String(w.issueId)] }))
+    .filter(({ issue }) => issue && (!project || issue.project === project))
     .filter(({ a }) => !attributeId || (attributeId === 'none' ? !a.id : a.id === attributeId))
-    .map(({ w, a }) => ({
+    .map(({ w, a, issue }) => ({
       issue: issue.key, summary: issue.summary, project: issue.project, author: w.author?.displayName || '',
       started: w.started, seconds: w.timeSpentSeconds || 0, attribute: a.label, comment: adfText(w.comment),
-    }));
+    }))
+    .sort((x, y) => String(x.started).localeCompare(String(y.started)) || x.issue.localeCompare(y.issue));
 }
 
 /** Suma czasu per atrybut (podsumowanie eksportu). */
