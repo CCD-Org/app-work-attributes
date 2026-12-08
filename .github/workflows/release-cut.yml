@@ -16,7 +16,7 @@ permissions:
   attestations: write
 jobs:
   cut:
-    uses: __ORG__/platform/.github/workflows/release-cut.yml@main
+    uses: CCD-Org/platform/.github/workflows/release-cut.yml@main
     with:
       mode: ${{ inputs.mode }}
       branch: ${{ inputs.branch }}

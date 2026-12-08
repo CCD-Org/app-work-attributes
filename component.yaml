@@ -1,3 +1,3 @@
-name: __NAME__
-team: __TEAM__
-dependsOn: __DEPENDS_ON__
+name: app-work-attributes
+team: FRG
+dependsOn: []

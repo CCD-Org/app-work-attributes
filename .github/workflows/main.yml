@@ -9,5 +9,5 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build-test:
-    uses: __ORG__/platform/.github/workflows/build-test.yml@main
+    uses: CCD-Org/platform/.github/workflows/build-test.yml@main
     secrets: inherit

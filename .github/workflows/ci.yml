@@ -8,5 +8,5 @@ permissions:
   pull-requests: read
 jobs:
   ci:
-    uses: __ORG__/platform/.github/workflows/ci.yml@main
+    uses: CCD-Org/platform/.github/workflows/ci.yml@main
     secrets: inherit

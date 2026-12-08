@@ -1,6 +1,6 @@
-# __NAME__
+# app-work-attributes
 
-Komponent zespolu **__TEAM__** na platformie CI/CD (symulacja). 1 komponent = 1 repo.
+Komponent zespolu **FRG** na platformie CI/CD (symulacja). 1 komponent = 1 repo.
 
 Zasady:
 - zmiany tylko przez PR do `main`, **tytul PR z kluczem Story lub Bug** (np. `CICD-12 Dodanie walidacji`), squash merge;

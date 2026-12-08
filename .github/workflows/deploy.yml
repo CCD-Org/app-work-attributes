@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    uses: __ORG__/platform/.github/workflows/deploy.yml@main
+    uses: CCD-Org/platform/.github/workflows/deploy.yml@main
     with:
       environment: ${{ inputs.environment }}
       version: ${{ inputs.version }}
