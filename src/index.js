@@ -2,8 +2,8 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import {
-  DEFAULT_CONFIG, ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, activeOptions, attributeOf, chunks, exportRows, formatDuration,
-  inRange, sinceMs, toCsv, totals, validateConfig, worklogRequest,
+  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
+  migrate, pickValues, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 
 const CONFIG_KEY = 'config';
@@ -12,7 +12,7 @@ const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zap
 const resolver = new Resolver();
 
 async function loadConfig() {
-  return (await kvs.get(CONFIG_KEY)) || DEFAULT_CONFIG;
+  return migrate(await kvs.get(CONFIG_KEY));
 }
 
 async function jira(method, path, body) {
@@ -46,6 +46,24 @@ async function timeTracking() {
   }
 }
 
+/** Id regul, ktore pasuja do zgloszenia: pusty JQL = wszystkie zgloszenia, reszta jednym wywolaniem /jql/match. */
+async function matchedRules(cfg, issueId) {
+  const all = cfg.rules.filter((r) => !r.jql).map((r) => r.id);
+  const withJql = cfg.rules.filter((r) => r.jql);
+  if (!withJql.length) return all;
+  const r = await jira('POST', route`/rest/api/3/jql/match`, { issueIds: [Number(issueId)], jqls: withJql.map((x) => x.jql) });
+  (r.matches || []).forEach((m, i) => {
+    if ((m.matchedIssues || []).map(String).includes(String(issueId))) all.push(withJql[i].id);
+  });
+  return all;
+}
+
+async function issueFields(cfg, context) {
+  const issue = context.extension?.issue;
+  if (!issue?.id) throw new Error('No issue in context');
+  return { issue, fields: fieldStates(cfg, await matchedRules(cfg, issue.id)) };
+}
+
 const safe = (fn) => async (req) => {
   try {
     return await fn(req);
@@ -57,90 +75,149 @@ const safe = (fn) => async (req) => {
 // --- konfiguracja (strona administracyjna)
 resolver.define('getConfig', safe(async () => ({ config: await loadConfig(), admin: await isAdmin() })));
 
+resolver.define('getJiraFields', safe(async () => {
+  const r = await jira('GET', route`/rest/api/3/field`);
+  return { fields: (r || []).filter((f) => f.custom).map((f) => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+}));
+
 resolver.define('saveConfig', safe(async ({ payload }) => {
   if (!(await isAdmin())) return { error: 'Only Jira administrators can change work attributes' };
-  const r = validateConfig(payload?.config, await loadConfig());
+  const r = validateConfig(payload?.config, await kvs.get(CONFIG_KEY));
   if (r.error) return r;
+  const withJql = r.config.rules.filter((x) => x.jql);
+  if (withJql.length) {
+    const p = await jira('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: withJql.map((x) => x.jql) });
+    const bad = (p.queries || []).map((q, i) => ({ q, i })).filter(({ q }) => q.errors?.length);
+    if (bad.length) {
+      const pos = (i) => r.config.rules.indexOf(withJql[i]) + 1;
+      return { error: bad.map(({ q, i }) => `Rule ${pos(i)}: ${q.errors.join('; ')}`).join(' | ') };
+    }
+  }
   await kvs.set(CONFIG_KEY, r.config);
   return { config: r.config };
 }));
 
 // --- Log work (akcja zgloszenia)
-resolver.define('getLogForm', safe(async () => {
-  const cfg = await loadConfig();
-  return { options: activeOptions(cfg), required: cfg.required };
+resolver.define('getLogForm', safe(async ({ context }) => {
+  const { fields } = await issueFields(await loadConfig(), context);
+  return { fields };
 }));
 
 resolver.define('logWork', safe(async ({ payload, context }) => {
-  const key = context.extension?.issue?.key;
-  if (!key) return { error: 'No issue in context' };
-  const r = worklogRequest(payload || {}, await loadConfig(), await timeTracking());
+  const { issue, fields } = await issueFields(await loadConfig(), context);
+  const r = worklogRequest(payload || {}, fields, await timeTracking());
   if (r.error) return r;
-  const w = await jira('POST', route`/rest/api/3/issue/${key}/worklog`, r.body);
+  const w = await jira('POST', route`/rest/api/3/issue/${issue.key}/worklog`, r.body);
   return { id: w.id, logged: formatDuration(r.body.timeSpentSeconds) };
 }));
 
-// --- panel zgloszenia: worklogi z atrybutem, uzupelnienie brakujacego
+// --- panel zgloszenia: worklogi z wartosciami pol, uzupelnienie brakujacych
 resolver.define('getIssueWorklogs', safe(async ({ context }) => {
-  const key = context.extension?.issue?.key;
   const cfg = await loadConfig();
-  const r = await jira('GET', route`/rest/api/3/issue/${key}/worklog?expand=properties&maxResults=5000`);
+  const { issue, fields } = await issueFields(cfg, context);
+  const r = await jira('GET', route`/rest/api/3/issue/${issue.key}/worklog?expand=properties&maxResults=5000`);
   const worklogs = (r.worklogs || []).map((w) => ({
     id: w.id, author: w.author?.displayName || '', started: w.started, time: formatDuration(w.timeSpentSeconds || 0),
-    attribute: attributeOf(w, cfg),
+    values: valuesOf(w, cfg),
   })).sort((a, b) => String(b.started).localeCompare(String(a.started)));
-  return { worklogs, options: activeOptions(cfg) };
+  // kolumny: pola wg regul + pola, ktore maja wartosci w istniejacych worklogach
+  const used = new Set(worklogs.flatMap((w) => Object.keys(w.values)));
+  const columns = cfg.fields.filter((f) => fields.some((x) => x.id === f.id) || used.has(f.id))
+    .map((f) => ({ id: f.id, label: f.label, editable: fields.some((x) => x.id === f.id) }));
+  return { worklogs, columns, fields };
 }));
 
-resolver.define('setAttribute', safe(async ({ payload, context }) => {
-  const key = context.extension?.issue?.key;
-  const opt = activeOptions(await loadConfig()).find((o) => o.id === payload?.attributeId);
-  if (!opt) return { error: 'Choose an active work attribute' };
+resolver.define('setValue', safe(async ({ payload, context }) => {
+  const { issue, fields } = await issueFields(await loadConfig(), context);
+  const field = fields.find((f) => f.id === payload?.fieldId);
+  if (!field) return { error: 'This field does not apply to this issue' };
+  const v = pickValues({ [field.id]: payload.valueId }, [{ ...field, state: 'required' }]);
+  if (v.error) return v;
   // uprawnienia: Jira pozwala zmienic wlasciwosc tylko temu, kto moze edytowac worklog
-  await jira('PUT', route`/rest/api/3/issue/${key}/worklog/${payload.worklogId}/properties/${PROPERTY_KEY}`,
-    { id: opt.id, label: opt.label });
+  const path = route`/rest/api/3/issue/${issue.key}/worklog/${payload.worklogId}/properties/${PROPERTY_KEY}`;
+  let current = {};
+  try {
+    current = (await jira('GET', path))?.value || {};
+  } catch { /* brak wlasciwosci */ }
+  await jira('PUT', path, { ...current, ...v.values });
   return { ok: true };
 }));
 
 // --- eksport (strona globalna): zbiorczo, bez limitu liczby zgloszen
+async function issuesById(ids, cfg, over) {
+  const fetchIssues = async (idList, fields) => {
+    const out = {};
+    for (const batch of chunks(idList, ISSUE_BATCH)) {
+      const r = await jira('POST', route`/rest/api/3/search/jql`, { jql: `id in (${batch.join(',')})`, fields, maxResults: ISSUE_BATCH });
+      for (const is of r.issues || []) out[is.id] = is;
+      if (over()) throw new Error('Export took too long - choose a shorter range or a project');
+    }
+    return out;
+  };
+  const issues = await fetchIssues(ids, ['summary', 'project', 'parent', 'issuetype']);
+  // epik: rodzic na poziomie 1; dla podzadan - rodzic rodzica
+  const epics = {};
+  const via = {};
+  for (const is of Object.values(issues)) {
+    const e = epicOf(is);
+    if (e.epic) epics[is.id] = e.epic;
+    else if (e.via) via[is.id] = e.via;
+  }
+  if (Object.keys(via).length) {
+    const parents = await fetchIssues([...new Set(Object.values(via))], ['summary', 'parent', 'issuetype']);
+    for (const [id, pid] of Object.entries(via)) {
+      const e = parents[pid] && epicOf(parents[pid]);
+      if (e?.epic) epics[id] = e.epic;
+    }
+  }
+  // produkt: pole na epiku (konfiguracja)
+  let products = {};
+  const epicIds = [...new Set(Object.values(epics).map((e) => e.id))];
+  if (cfg.productField && epicIds.length) {
+    const byId = await fetchIssues(epicIds, [cfg.productField]);
+    products = Object.fromEntries(Object.entries(byId).map(([id, is]) => [id, fieldText(is.fields[cfg.productField])]));
+  }
+  return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
+    const e = epics[id];
+    return [id, {
+      key: is.key, summary: is.fields.summary, project: is.fields.project?.key,
+      epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
+    }];
+  }));
+}
+
 resolver.define('exportWorklogs', safe(async ({ payload }) => {
   const t0 = Date.now();
-  const { from, to, project, attributeId } = payload || {};
+  const over = () => Date.now() - t0 > TIME_BUDGET_MS;
+  const { from, to, project, fieldId, valueId } = payload || {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
     return { error: 'Choose a valid date range' };
   }
   const cfg = await loadConfig();
-  const over = () => Date.now() - t0 > TIME_BUDGET_MS;
   // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
   const ids = [];
   let since = sinceMs(from);
   for (;;) {
     const page = await jira('GET', route`/rest/api/3/worklog/updated?since=${since}`);
     ids.push(...(page.values || []).map((v) => v.worklogId));
-    if (page.lastPage || !page.values?.length || over()) break;
+    if (page.lastPage || !page.values?.length) break;
+    if (over()) return { error: 'Too many worklogs changed since this date to export in one go - choose a shorter range' };
     since = page.until;
   }
-  if (over()) return { error: 'Too many worklogs changed since this date to export in one go - choose a shorter range' };
-  // 2) worklogi z atrybutem, do 1000 w jednym zapytaniu; od razu filtr zakresu dat
+  // 2) worklogi z wartosciami pol, do 1000 w jednym zapytaniu; od razu filtr zakresu dat
   const worklogs = [];
   for (const batch of chunks(ids, LIST_BATCH)) {
     const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids: batch });
     worklogs.push(...(list || []).filter((w) => inRange(w, from, to)));
     if (over()) return { error: 'Export took too long - choose a shorter range' };
   }
-  // 3) zgloszenia (klucz, tytul, projekt) dla worklogow z zakresu, 100 w jednym zapytaniu JQL
-  const issues = {};
-  const issueIds = [...new Set(worklogs.map((w) => String(w.issueId)))];
-  const filter = project ? ` AND project = "${String(project).replace(/"/g, '')}"` : '';
-  for (const batch of chunks(issueIds, ISSUE_BATCH)) {
-    const r = await jira('POST', route`/rest/api/3/search/jql`, {
-      jql: `id in (${batch.join(',')})${filter}`, fields: ['summary', 'project'], maxResults: ISSUE_BATCH,
-    });
-    for (const is of r.issues || []) issues[is.id] = { key: is.key, summary: is.fields.summary, project: is.fields.project?.key };
-    if (over()) return { error: 'Export took too long - choose a shorter range or a project' };
-  }
-  const rows = exportRows(worklogs, issues, cfg, { from, to, attributeId, project: project || '' });
-  return { rows, csv: toCsv(rows), totals: totals(rows), scanned: ids.length, options: cfg.options };
+  // 3) zgloszenia, epiki i produkt
+  const issues = await issuesById([...new Set(worklogs.map((w) => String(w.issueId)))], cfg, over);
+  const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
+  return {
+    rows, csv: toCsv(rows, cfg), fields: exportFields(cfg), totals: totals(rows, fieldId || cfg.fields[0]?.id),
+    totalsBy: cfg.fields.find((f) => f.id === (fieldId || cfg.fields[0]?.id))?.label || '', scanned: ids.length,
+  };
 }));
 
 export const handler = resolver.getDefinitions();

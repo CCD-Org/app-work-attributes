@@ -1,9 +1,13 @@
 // Logika atrybutow pracy (bez zaleznosci od Forge - testowana przez node --test).
-// Opcje: konfiguracja calej instancji (Forge storage), atrybut worklogu: wlasciwosc worklogu PROPERTY_KEY.
+// Konfiguracja calej instancji (Forge storage): pola wyboru (np. Firma, Branza), kazde z wlasna lista opcji,
+// reguly JQL (ktore pole pokazac i czy wymagane) i pole "produkt" na epiku. Wartosci worklogu: wlasciwosc PROPERTY_KEY.
 
-export const PROPERTY_KEY = 'work-attribute';
+export const PROPERTY_KEY = 'work-attributes';   // { <id pola>: { id, label } }
+export const LEGACY_KEY = 'work-attribute';      // v1: { id, label } jednego atrybutu
+export const LEGACY_FIELD = 'attribute';
 export const NONE = '(none)';
-export const DEFAULT_CONFIG = { required: true, options: [] };
+export const STATES = ['hidden', 'optional', 'required'];
+export const DEFAULT_CONFIG = { version: 2, fields: [], rules: [], productField: '' };
 
 /** Etykieta -> id (slug), unikalne wzgledem istniejacych. Id sie nie zmienia przy zmianie nazwy. */
 export function slugId(label, taken = []) {
@@ -15,32 +19,92 @@ export function slugId(label, taken = []) {
   return id;
 }
 
-/** Konfiguracja od administratora -> poprawna konfiguracja albo blad (string). */
-export function validateConfig(cfg, previous = DEFAULT_CONFIG) {
-  const options = [];
-  const seen = new Set();
-  for (const o of cfg?.options || []) {
-    const label = String(o.label || '').trim();
-    if (!label) return { error: 'Option name cannot be empty' };
-    if (label.length > 60) return { error: `Option name too long (max 60): ${label}` };
-    const key = label.toLowerCase();
-    if (seen.has(key)) return { error: `Duplicate option: ${label}` };
-    seen.add(key);
-    const id = o.id || slugId(label, [...options.map((x) => x.id), ...previous.options.map((x) => x.id)]);
-    options.push({ id, label, active: o.active !== false });
-  }
-  // usuniecie opcji uzywanej w worklogach zgubiloby etykiete w eksporcie - opcje sie wylacza, nie usuwa
-  for (const old of previous.options) {
-    if (!options.some((o) => o.id === old.id)) options.push({ ...old, active: false });
-  }
-  if (cfg?.required !== false && !options.some((o) => o.active)) {
-    return { error: 'At least one active option is needed when the attribute is required' };
-  }
-  return { config: { required: cfg?.required !== false, options } };
+/** Konfiguracja v1 (jedna lista + "required") -> v2 (pole "Work attribute" + regula dla wszystkich zgloszen). */
+export function migrate(cfg) {
+  if (!cfg) return structuredClone(DEFAULT_CONFIG);
+  if (cfg.version === 2) return { ...structuredClone(DEFAULT_CONFIG), ...cfg };
+  const options = cfg.options || [];
+  return {
+    version: 2,
+    fields: options.length ? [{ id: LEGACY_FIELD, label: 'Work attribute', active: true, options }] : [],
+    rules: options.length ? [{ id: 'all', jql: '', states: { [LEGACY_FIELD]: cfg.required === false ? 'optional' : 'required' } }] : [],
+    productField: '',
+  };
 }
 
-export function activeOptions(cfg) {
-  return (cfg?.options || []).filter((o) => o.active);
+function validateOptions(field, previous) {
+  const options = [];
+  const seen = new Set();
+  for (const o of field.options || []) {
+    const label = String(o.label || '').trim();
+    if (!label) return { error: `${field.label}: option name cannot be empty` };
+    if (label.length > 60) return { error: `${field.label}: option name too long (max 60): ${label}` };
+    if (seen.has(label.toLowerCase())) return { error: `${field.label}: duplicate option ${label}` };
+    seen.add(label.toLowerCase());
+    const taken = [...options.map((x) => x.id), ...(previous?.options || []).map((x) => x.id)];
+    options.push({ id: o.id || slugId(label, taken), label, active: o.active !== false });
+  }
+  // usuniecie opcji uzywanej w worklogach zgubiloby etykiete w eksporcie - opcje sie wylacza, nie usuwa
+  for (const old of previous?.options || []) {
+    if (!options.some((o) => o.id === old.id)) options.push({ ...old, active: false });
+  }
+  return { options };
+}
+
+/** Konfiguracja od administratora -> { config } albo { error }. JQL regul sprawdza resolver (API Jira). */
+export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
+  const previous = migrate(previousRaw);
+  const fields = [];
+  const seen = new Set();
+  for (const f of input?.fields || []) {
+    const label = String(f.label || '').trim();
+    if (!label) return { error: 'Field name cannot be empty' };
+    if (label.length > 40) return { error: `Field name too long (max 40): ${label}` };
+    if (seen.has(label.toLowerCase())) return { error: `Duplicate field: ${label}` };
+    seen.add(label.toLowerCase());
+    const id = f.id || slugId(label, [...fields.map((x) => x.id), ...previous.fields.map((x) => x.id)]);
+    const prev = previous.fields.find((x) => x.id === id);
+    const r = validateOptions({ ...f, label }, prev);
+    if (r.error) return r;
+    fields.push({ id, label, active: f.active !== false, options: r.options });
+  }
+  for (const old of previous.fields) {   // pole tez sie wylacza, nie usuwa (historia eksportu)
+    if (!fields.some((f) => f.id === old.id)) fields.push({ ...old, active: false });
+  }
+  const rules = [];
+  for (const [i, r] of (input?.rules || []).entries()) {
+    const jql = String(r.jql || '').trim();
+    if (jql.length > 2000) return { error: `Rule ${i + 1}: JQL too long` };
+    const states = {};
+    for (const [fid, st] of Object.entries(r.states || {})) {
+      if (!fields.some((f) => f.id === fid)) return { error: `Rule ${i + 1}: unknown field ${fid}` };
+      if (!STATES.includes(st)) return { error: `Rule ${i + 1}: unknown state ${st}` };
+      if (st !== 'hidden') states[fid] = st;
+    }
+    if (!Object.keys(states).length) return { error: `Rule ${i + 1}: choose at least one field as optional or required` };
+    for (const [fid, st] of Object.entries(states)) {
+      const f = fields.find((x) => x.id === fid);
+      if (st === 'required' && !f.options.some((o) => o.active)) {
+        return { error: `Rule ${i + 1}: field ${f.label} is required but has no active options` };
+      }
+    }
+    rules.push({ id: r.id || `r${Date.now().toString(36)}${i}`, jql, states });
+  }
+  const productField = String(input?.productField || '').trim();
+  if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
+  return { config: { version: 2, fields, rules, productField } };
+}
+
+/** Reguly pasujace do zgloszenia -> pola do pokazania: [{ id, label, state, options (aktywne) }].
+ * Pole wymagane, jesli ktorakolwiek pasujaca regula tak mowi; brak pasujacej reguly = pole ukryte. */
+export function fieldStates(cfg, matchedRuleIds) {
+  const rank = { hidden: 0, optional: 1, required: 2 };
+  const out = {};
+  for (const r of cfg.rules.filter((x) => matchedRuleIds.includes(x.id))) {
+    for (const [fid, st] of Object.entries(r.states)) if (rank[st] > rank[out[fid] || 'hidden']) out[fid] = st;
+  }
+  return cfg.fields.filter((f) => f.active && out[f.id])
+    .map((f) => ({ id: f.id, label: f.label, state: out[f.id], options: f.options.filter((o) => o.active) }));
 }
 
 /** "1h 30m", "2d", "45m", "1.5h", "1w" -> sekundy (dzien/tydzien wg ustawien time tracking) albo null. */
@@ -79,30 +143,50 @@ export function startedAt(date, time, tzOffsetMinutes) {
   return `${date}T${pad(hh)}:${pad(mm)}:00.000${sign}${pad(Math.floor(a / 60))}${pad(a % 60)}`;
 }
 
+/** Wartosci z okna ({ <pole>: <id opcji> }) wobec pol zgloszenia -> { values: { pole: {id,label} } } albo { error }. */
+export function pickValues(input, fields) {
+  const values = {};
+  for (const f of fields) {
+    const chosen = input?.[f.id];
+    const opt = f.options.find((o) => o.id === chosen);
+    if (chosen && !opt) return { error: `${f.label}: the selected option is no longer available` };
+    if (!opt && f.state === 'required') return { error: `Choose ${f.label}` };
+    if (opt) values[f.id] = { id: opt.id, label: opt.label };
+  }
+  return { values };
+}
+
 /** Walidacja wpisu z okna Log work -> { error } albo { body } dla POST /issue/{key}/worklog. */
-export function worklogRequest(input, cfg, tt = {}) {
+export function worklogRequest(input, fields, tt = {}) {
   const seconds = parseDuration(input.timeSpent, tt.hoursPerDay, tt.daysPerWeek);
   if (!seconds) return { error: 'Time spent: use a format like 1h 30m, 45m or 1d' };
   const started = startedAt(input.date, input.time, input.tzOffset);
   if (!started) return { error: 'Date and time are required (time as HH:MM)' };
-  const opt = activeOptions(cfg).find((o) => o.id === input.attributeId);
-  if (input.attributeId && !opt) return { error: 'The selected attribute is no longer available' };
-  if (!opt && cfg.required) return { error: 'Choose a work attribute' };
+  const v = pickValues(input.values, fields);
+  if (v.error) return v;
   const body = { timeSpentSeconds: seconds, started };
   const comment = String(input.comment || '').trim();
   if (comment) {
     body.comment = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: comment }] }] };
   }
-  if (opt) body.properties = [{ key: PROPERTY_KEY, value: { id: opt.id, label: opt.label } }];
+  if (Object.keys(v.values).length) body.properties = [{ key: PROPERTY_KEY, value: v.values }];
   return { body };
 }
 
-/** Atrybut worklogu (expand=properties): aktualna etykieta po id, a gdy opcji juz nie ma - zapisana etykieta. */
-export function attributeOf(worklog, cfg) {
-  const p = (worklog.properties || []).find((x) => x.key === PROPERTY_KEY)?.value;
-  if (!p?.id) return { id: '', label: NONE };
-  const o = (cfg?.options || []).find((x) => x.id === p.id);
-  return { id: p.id, label: o ? o.label : p.label || p.id };
+/** Wartosci worklogu (expand=properties) -> { <pole>: { id, label } }; etykieta aktualna po id, gdy opcji brak - zapisana.
+ * Uwzglednia worklogi z v1 (wlasciwosc LEGACY_KEY -> pole LEGACY_FIELD). */
+export function valuesOf(worklog, cfg) {
+  const props = worklog.properties || [];
+  const raw = { ...(props.find((x) => x.key === PROPERTY_KEY)?.value || {}) };
+  const legacy = props.find((x) => x.key === LEGACY_KEY)?.value;
+  if (legacy?.id && !raw[LEGACY_FIELD]) raw[LEGACY_FIELD] = legacy;
+  const out = {};
+  for (const [fid, v] of Object.entries(raw)) {
+    if (!v?.id) continue;
+    const opt = cfg.fields.find((f) => f.id === fid)?.options.find((o) => o.id === v.id);
+    out[fid] = { id: v.id, label: opt ? opt.label : v.label || v.id };
+  }
+  return out;
 }
 
 /** ADF komentarza -> zwykly tekst. */
@@ -114,7 +198,24 @@ export function adfText(node) {
   return node.type === 'paragraph' ? inner.join('') : inner.join(node.type === 'doc' ? '\n' : '');
 }
 
-export const CSV_COLUMNS = ['Issue', 'Summary', 'Project', 'Author', 'Started', 'Time spent (h)', 'Seconds', 'Attribute', 'Comment'];
+/** Wartosc pola Jira (select, tekst, lista, uzytkownik...) -> tekst do eksportu. */
+export function fieldText(v) {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) return v.map(fieldText).filter(Boolean).join(', ');
+  if (typeof v === 'object') return v.value ?? v.name ?? v.displayName ?? v.key ?? '';
+  return String(v);
+}
+
+/** Epik zgloszenia z pol issuetype/parent: { epic } albo { via: id rodzica } gdy trzeba siegnac poziom wyzej (podzadanie). */
+export function epicOf(issue) {
+  const f = issue.fields || {};
+  if (f.issuetype?.hierarchyLevel === 1) return { epic: { id: issue.id, key: issue.key, summary: f.summary } };
+  const p = f.parent;
+  if (!p) return { epic: null };
+  if (p.fields?.issuetype?.hierarchyLevel === 1) return { epic: { id: p.id, key: p.key, summary: p.fields.summary } };
+  if (f.issuetype?.subtask) return { via: p.id };
+  return { epic: null };
+}
 
 export function csvCell(v) {
   const s = String(v ?? '');
@@ -122,11 +223,23 @@ export function csvCell(v) {
   return /[",\n\r;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
-export function toCsv(rows) {
-  const lines = [CSV_COLUMNS.join(',')];
+/** Pola w eksporcie: wszystkie skonfigurowane (takze wylaczone - historia). */
+export function exportFields(cfg) {
+  return cfg.fields.map((f) => ({ id: f.id, label: f.active ? f.label : `${f.label} (inactive)` }));
+}
+
+export function csvColumns(cfg) {
+  return ['Date', 'Account ID', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary', 'Product',
+    ...exportFields(cfg).map((f) => f.label), 'Hours', 'Seconds', 'Started', 'Comment'];
+}
+
+export function toCsv(rows, cfg) {
+  const fields = exportFields(cfg);
+  const lines = [csvColumns(cfg).map(csvCell).join(',')];
   for (const r of rows) {
-    lines.push([r.issue, r.summary, r.project, r.author, r.started, (r.seconds / 3600).toFixed(2), r.seconds,
-      r.attribute, r.comment].map(csvCell).join(','));
+    lines.push([r.date, r.accountId, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary, r.product,
+      ...fields.map((f) => r.values[f.id] || ''), (r.seconds / 3600).toFixed(2), r.seconds, r.started, r.comment]
+      .map(csvCell).join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
 }
@@ -136,8 +249,8 @@ export const LIST_BATCH = 1000;      // limit POST /rest/api/3/worklog/list
 export const ISSUE_BATCH = 100;      // id in (...) w jednym zapytaniu JQL
 export const SINCE_MARGIN_DAYS = 31; // worklog z data "started" wczesniejsza niz zapis (logowanie wstecz) - zapas
 
-/** Poczatek wyszukiwania /worklog/updated (ms): "from" minus zapas - worklog nie moze byc zmieniony przed utworzeniem,
- * ale moze byc utworzony z data rozpoczecia w przyszlosci, wiec zapas obejmuje tez to. */
+/** Poczatek wyszukiwania /worklog/updated (ms): "from" minus zapas - worklog moze byc zapisany z data wczesniejsza
+ * albo pozniejsza niz moment zapisu, wiec zapas obejmuje oba przypadki. */
 export function sinceMs(from, marginDays = SINCE_MARGIN_DAYS) {
   return Date.parse(`${from}T00:00:00Z`) - marginDays * 86400000;
 }
@@ -156,22 +269,29 @@ export function inRange(w, from, to) {
   return (!from || d >= from) && (!to || d <= to);
 }
 
-/** Worklogi (z expand=properties) + zgloszenia {id: {key, summary, project}} -> wiersze eksportu po filtrach. */
-export function exportRows(worklogs, issues, cfg, { from, to, attributeId, project } = {}) {
+/** Worklogi + zgloszenia { id: { key, summary, project, epic, epicSummary, product } } -> wiersze eksportu po filtrach.
+ * filtr wartosci: fieldId + valueId ('none' = brak wartosci w tym polu). */
+export function exportRows(worklogs, issues, cfg, { from, to, project, fieldId, valueId } = {}) {
   return worklogs.filter((w) => inRange(w, from, to))
-    .map((w) => ({ w, a: attributeOf(w, cfg), issue: issues[String(w.issueId)] }))
+    .map((w) => ({ w, v: valuesOf(w, cfg), issue: issues[String(w.issueId)] }))
     .filter(({ issue }) => issue && (!project || issue.project === project))
-    .filter(({ a }) => !attributeId || (attributeId === 'none' ? !a.id : a.id === attributeId))
-    .map(({ w, a, issue }) => ({
-      issue: issue.key, summary: issue.summary, project: issue.project, author: w.author?.displayName || '',
-      started: w.started, seconds: w.timeSpentSeconds || 0, attribute: a.label, comment: adfText(w.comment),
+    .filter(({ v }) => !fieldId || !valueId || (valueId === 'none' ? !v[fieldId] : v[fieldId]?.id === valueId))
+    .map(({ w, v, issue }) => ({
+      date: dayOf(w), started: w.started, accountId: w.author?.accountId || '', author: w.author?.displayName || '',
+      issue: issue.key, summary: issue.summary, project: issue.project,
+      epic: issue.epic || '', epicSummary: issue.epicSummary || '', product: issue.product || '',
+      values: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.label])),
+      seconds: w.timeSpentSeconds || 0, comment: adfText(w.comment),
     }))
     .sort((x, y) => String(x.started).localeCompare(String(y.started)) || x.issue.localeCompare(y.issue));
 }
 
-/** Suma czasu per atrybut (podsumowanie eksportu). */
-export function totals(rows) {
+/** Suma czasu per wartosc pola (podsumowanie eksportu). */
+export function totals(rows, fieldId) {
   const out = {};
-  for (const r of rows) out[r.attribute] = (out[r.attribute] || 0) + r.seconds;
-  return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([attribute, seconds]) => ({ attribute, seconds }));
+  for (const r of rows) {
+    const k = (fieldId && r.values[fieldId]) || NONE;
+    out[k] = (out[k] || 0) + r.seconds;
+  }
+  return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([label, seconds]) => ({ label, seconds }));
 }

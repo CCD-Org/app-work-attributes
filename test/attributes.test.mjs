@@ -1,98 +1,168 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PROPERTY_KEY, attributeOf, chunks, csvCell, exportRows, sinceMs, formatDuration, parseDuration, slugId, startedAt, toCsv, totals,
-  validateConfig, worklogRequest,
+  LEGACY_KEY, PROPERTY_KEY, chunks, csvCell, csvColumns, epicOf, exportRows, fieldStates, fieldText, formatDuration, migrate,
+  parseDuration, pickValues, sinceMs, slugId, startedAt, toCsv, totals, validateConfig, valuesOf, worklogRequest,
 } from '../src/lib/attributes.js';
 
-const CFG = { required: true, options: [
-  { id: 'development', label: 'Development', active: true },
-  { id: 'meetings', label: 'Meetings', active: true },
-  { id: 'support', label: 'Support', active: false },
-] };
-const wl = (id, started, seconds, attr, issueId = 10001) => ({
-  id, issueId, started, timeSpentSeconds: seconds, author: { displayName: 'Ann' },
-  properties: attr ? [{ key: PROPERTY_KEY, value: attr }] : [],
+const CFG = {
+  version: 2,
+  fields: [
+    { id: 'firma', label: 'Firma', active: true, options: [
+      { id: 'enea', label: 'Enea', active: true }, { id: 'pko-bp', label: 'PKO BP', active: true },
+      { id: 'do-przypisania', label: 'Do przypisania', active: true }, { id: 'old-co', label: 'Old Co', active: false }] },
+    { id: 'branza', label: 'Branża', active: true, options: [
+      { id: 'banki', label: 'banki', active: true }, { id: 'leasing', label: 'leasing', active: true }] },
+  ],
+  rules: [
+    { id: 'sianie', jql: 'project = VS AND summary ~ SIANIE', states: { branza: 'required' } },
+    { id: 'opieka', jql: 'project = VS AND summary ~ OPIEKA', states: { firma: 'required' } },
+    { id: 'tech', jql: 'project = TECH', states: { firma: 'optional' } },
+  ],
+  productField: 'customfield_10050',
+};
+const wl = (id, started, seconds, values, issueId = 10001, extra = {}) => ({
+  id, issueId, started, timeSpentSeconds: seconds, author: { accountId: `acc-${id}`, displayName: 'Ann' },
+  properties: values ? [{ key: PROPERTY_KEY, value: values }] : [], ...extra,
 });
 
-test('option ids are stable slugs, unique', () => {
+test('ids are stable slugs, unique, Polish letters folded', () => {
   assert.equal(slugId('Code review / QA'), 'code-review-qa');
   assert.equal(slugId('Spotkania zespołu'), 'spotkania-zespolu');
+  assert.equal(slugId('Branża'), 'branza');
   assert.equal(slugId('Meetings', ['meetings']), 'meetings-2');
 });
 
-test('config: new options get ids, removed options are kept inactive, duplicates rejected', () => {
-  const r = validateConfig({ required: true, options: [{ id: 'development', label: 'Dev work' }, { label: 'Testing' }] }, CFG);
-  assert.deepEqual(r.config.options.map((o) => [o.id, o.label, o.active]), [
-    ['development', 'Dev work', true], ['testing', 'Testing', true], ['meetings', 'Meetings', false], ['support', 'Support', false]]);
-  assert.match(validateConfig({ options: [{ label: 'A' }, { label: 'a' }] }).error, /Duplicate/);
-  assert.match(validateConfig({ required: true, options: [{ label: 'A', active: false }] }).error, /active option/);
-  assert.equal(validateConfig({ required: false, options: [] }).config.required, false);
+test('v1 config migrates to one field with an all-issues rule', () => {
+  const v1 = { required: true, options: [{ id: 'dev', label: 'Development', active: true }] };
+  const m = migrate(v1);
+  assert.equal(m.version, 2);
+  assert.deepEqual(m.fields.map((f) => [f.id, f.label]), [['attribute', 'Work attribute']]);
+  assert.deepEqual(m.rules, [{ id: 'all', jql: '', states: { attribute: 'required' } }]);
+  assert.deepEqual(migrate(null), { version: 2, fields: [], rules: [], productField: '' });
 });
 
-test('duration parsing follows Jira notation and working day settings', () => {
+test('config: several fields with own options; removed fields/options kept inactive', () => {
+  const r = validateConfig({
+    fields: [{ id: 'firma', label: 'Firma', options: [{ id: 'enea', label: 'Enea' }, { label: 'Grupa Orlen' }] }],
+    rules: [{ jql: 'project = VS', states: { firma: 'required' } }],
+  }, CFG);
+  assert.equal(r.error, undefined);
+  const firma = r.config.fields.find((f) => f.id === 'firma');
+  assert.deepEqual(firma.options.filter((o) => o.active).map((o) => o.id), ['enea', 'grupa-orlen']);
+  assert.ok(firma.options.some((o) => o.id === 'pko-bp' && o.active === false));
+  assert.equal(r.config.fields.find((f) => f.id === 'branza').active, false);
+  assert.equal(r.config.productField, '');
+});
+
+test('config: rule errors - unknown field, no state, required without options, duplicates, bad product field', () => {
+  const base = { fields: [{ label: 'Firma', options: [{ label: 'Enea' }] }, { label: 'Branża', options: [] }] };
+  assert.match(validateConfig({ ...base, rules: [{ jql: '', states: { nope: 'required' } }] }).error, /unknown field/);
+  assert.match(validateConfig({ ...base, rules: [{ jql: 'project = VS', states: { firma: 'hidden' } }] }).error, /at least one field/);
+  assert.match(validateConfig({ ...base, rules: [{ jql: '', states: { branza: 'required' } }] }).error, /no active options/);
+  assert.equal(validateConfig({ ...base, rules: [{ jql: '', states: { branza: 'optional' } }] }).error, undefined);
+  assert.match(validateConfig({ fields: [{ label: 'Firma' }, { label: 'firma' }] }).error, /Duplicate field/);
+  assert.match(validateConfig({ fields: [], productField: 'drop table' }).error, /product field/);
+});
+
+test('field states from matched rules: required wins, unmatched hidden, inactive options dropped', () => {
+  assert.deepEqual(fieldStates(CFG, []), []);
+  assert.deepEqual(fieldStates(CFG, ['sianie']).map((f) => [f.id, f.state]), [['branza', 'required']]);
+  const both = fieldStates(CFG, ['opieka', 'tech']);
+  assert.deepEqual(both.map((f) => [f.id, f.state]), [['firma', 'required']]);
+  assert.ok(!both[0].options.some((o) => o.id === 'old-co'));
+  assert.deepEqual(fieldStates(CFG, ['tech']).map((f) => f.state), ['optional']);
+});
+
+test('values: required enforced, optional may be empty, inactive rejected', () => {
+  const fields = fieldStates(CFG, ['opieka']);
+  assert.match(pickValues({}, fields).error, /Choose Firma/);
+  assert.match(pickValues({ firma: 'old-co' }, fields).error, /no longer available/);
+  assert.deepEqual(pickValues({ firma: 'enea', branza: 'banki' }, fields).values, { firma: { id: 'enea', label: 'Enea' } });
+  assert.deepEqual(pickValues({}, fieldStates(CFG, ['tech'])).values, {});
+});
+
+test('worklog request stores all chosen values in one worklog property', () => {
+  const fields = fieldStates({ ...CFG, rules: [{ id: 'x', jql: '', states: { firma: 'required', branza: 'optional' } }] }, ['x']);
+  const ok = worklogRequest({ timeSpent: '1h', date: '2026-12-08', time: '10:00', tzOffset: -60,
+    values: { firma: 'pko-bp', branza: 'banki' }, comment: 'Demo' }, fields);
+  assert.deepEqual(ok.body.properties, [{ key: PROPERTY_KEY, value: {
+    firma: { id: 'pko-bp', label: 'PKO BP' }, branza: { id: 'banki', label: 'banki' } } }]);
+  assert.equal(ok.body.timeSpentSeconds, 3600);
+  const none = worklogRequest({ timeSpent: '30m', date: '2026-12-08', time: '10:00', values: {} }, []);
+  assert.equal(none.body.properties, undefined);
+  assert.match(worklogRequest({ timeSpent: '1h', date: '2026-12-08', time: '10:00', values: {} }, fields).error, /Choose Firma/);
+});
+
+test('duration and start time', () => {
   assert.equal(parseDuration('1h 30m'), 5400);
   assert.equal(parseDuration('1.5h'), 5400);
   assert.equal(parseDuration('1d'), 8 * 3600);
   assert.equal(parseDuration('1w', 7, 5), 35 * 3600);
   assert.equal(parseDuration('90'), null);
-  assert.equal(parseDuration('30s'), null);
   assert.equal(formatDuration(5400), '1h 30m');
-});
-
-test('started timestamp uses the browser offset', () => {
   assert.equal(startedAt('2026-12-08', '09:05', -60), '2026-12-08T09:05:00.000+0100');
-  assert.equal(startedAt('2026-12-08', '9:05', 300), '2026-12-08T09:05:00.000-0500');
   assert.equal(startedAt('2026-12-08', '25:00', 0), null);
 });
 
-test('worklog request: attribute stored as worklog property; required and inactive options enforced', () => {
-  const ok = worklogRequest({ timeSpent: '2h', date: '2026-12-08', time: '10:00', tzOffset: -60, attributeId: 'meetings', comment: 'Sprint review' }, CFG);
-  assert.equal(ok.body.timeSpentSeconds, 7200);
-  assert.deepEqual(ok.body.properties, [{ key: PROPERTY_KEY, value: { id: 'meetings', label: 'Meetings' } }]);
-  assert.equal(ok.body.comment.content[0].content[0].text, 'Sprint review');
-  const base = { timeSpent: '1h', date: '2026-12-08', time: '10:00' };
-  assert.match(worklogRequest(base, CFG).error, /Choose a work attribute/);
-  assert.match(worklogRequest({ ...base, attributeId: 'support' }, CFG).error, /no longer available/);
-  assert.equal(worklogRequest(base, { ...CFG, required: false }).body.properties, undefined);
+test('worklog values: current label by id, stored label when option gone, v1 property read as legacy field', () => {
+  const renamed = { ...CFG, fields: [{ ...CFG.fields[0], options: [{ id: 'enea', label: 'Enea S.A.', active: true }] }] };
+  assert.deepEqual(valuesOf(wl(1, '', 0, { firma: { id: 'enea', label: 'Enea' } }), renamed), { firma: { id: 'enea', label: 'Enea S.A.' } });
+  assert.deepEqual(valuesOf(wl(1, '', 0, { firma: { id: 'gone', label: 'Gone' } }), renamed), { firma: { id: 'gone', label: 'Gone' } });
+  const v1 = { properties: [{ key: LEGACY_KEY, value: { id: 'dev', label: 'Development' } }] };
+  assert.deepEqual(valuesOf(v1, migrate({ options: [{ id: 'dev', label: 'Dev', active: true }] })), { attribute: { id: 'dev', label: 'Dev' } });
 });
 
-test('attribute label: current name by id, stored label when option is gone, (none) without property', () => {
-  const renamed = { ...CFG, options: [{ id: 'development', label: 'Dev work', active: true }] };
-  assert.deepEqual(attributeOf(wl(1, '', 0, { id: 'development', label: 'Development' }), renamed), { id: 'development', label: 'Dev work' });
-  assert.deepEqual(attributeOf(wl(1, '', 0, { id: 'old', label: 'Old' }), renamed), { id: 'old', label: 'Old' });
-  assert.deepEqual(attributeOf(wl(1, '', 0), renamed), { id: '', label: '(none)' });
+test('epic: parent epic, issue is an epic, sub-task needs its parent, none', () => {
+  const epicType = { hierarchyLevel: 1 };
+  assert.deepEqual(epicOf({ id: '1', key: 'T-1', fields: { issuetype: { hierarchyLevel: 0 },
+    parent: { id: '9', key: 'T-9', fields: { summary: 'Login', issuetype: epicType } } } }).epic, { id: '9', key: 'T-9', summary: 'Login' });
+  assert.deepEqual(epicOf({ id: '9', key: 'T-9', fields: { summary: 'Login', issuetype: epicType } }).epic, { id: '9', key: 'T-9', summary: 'Login' });
+  assert.deepEqual(epicOf({ id: '2', key: 'T-2', fields: { issuetype: { hierarchyLevel: -1, subtask: true },
+    parent: { id: '1', key: 'T-1', fields: { issuetype: { hierarchyLevel: 0 } } } } }), { via: '1' });
+  assert.deepEqual(epicOf({ id: '3', key: 'VS-3', fields: { issuetype: { hierarchyLevel: 0 } } }), { epic: null });
 });
 
-test('export: date range, project and attribute filters (incl. none), sorted; totals and safe CSV', () => {
+test('product field text from select, multi-select, text and empty', () => {
+  assert.equal(fieldText({ value: 'Vercly Core' }), 'Vercly Core');
+  assert.equal(fieldText([{ value: 'Vercly Go' }, { value: 'Vercly ONE' }]), 'Vercly Go, Vercly ONE');
+  assert.equal(fieldText('Wspólne'), 'Wspólne');
+  assert.equal(fieldText(null), '');
+});
+
+test('export rows and CSV: controlling columns, one column per field, filters, totals', () => {
   const issues = {
-    10001: { key: 'CCD-1', summary: 'Login, "fast"', project: 'CCD' },
-    10002: { key: 'CCD2-3', summary: 'Orders', project: 'CCD2' },
+    10001: { key: 'VS-4', summary: 'OPIEKA - obecni klienci', project: 'VS', epic: '', epicSummary: '', product: '' },
+    10002: { key: 'TECH-7', summary: 'Integracja SSO', project: 'TECH', epic: 'TECH-1', epicSummary: 'Logowanie', product: 'Vercly Core' },
   };
   const logs = [
-    wl(2, '2026-12-05T09:00:00.000+0100', 1800, { id: 'meetings' }),
-    wl(1, '2026-12-01T09:00:00.000+0100', 3600, { id: 'development' }),
-    wl(3, '2026-12-06T09:00:00.000+0100', 900),
-    wl(4, '2026-11-30T09:00:00.000+0100', 600, { id: 'development' }),
-    wl(5, '2026-12-02T09:00:00.000+0100', 1200, { id: 'development' }, 10002),
-    wl(6, '2026-12-03T09:00:00.000+0100', 300, null, 99999),   // zgloszenie spoza filtra projektu / bez dostepu
+    wl(2, '2026-12-05T09:00:00.000+0100', 1800, { firma: { id: 'pko-bp', label: 'PKO BP' } }),
+    wl(1, '2026-12-01T09:00:00.000+0100', 3600, { firma: { id: 'enea', label: 'Enea' } }),
+    wl(3, '2026-12-02T09:00:00.000+0100', 7200, null, 10002),
+    wl(4, '2026-11-30T09:00:00.000+0100', 600, { firma: { id: 'enea', label: 'Enea' } }),
+    wl(5, '2026-12-03T09:00:00.000+0100', 300, null, 99999),
   ];
   const range = { from: '2026-12-01', to: '2026-12-31' };
   const rows = exportRows(logs, issues, CFG, range);
-  assert.deepEqual(rows.map((r) => `${r.issue} ${r.attribute}`),
-    ['CCD-1 Development', 'CCD2-3 Development', 'CCD-1 Meetings', 'CCD-1 (none)']);
-  assert.deepEqual(exportRows(logs, issues, CFG, { ...range, project: 'CCD2' }).map((r) => r.issue), ['CCD2-3']);
-  assert.equal(exportRows(logs, issues, CFG, { ...range, attributeId: 'none' }).length, 1);
-  assert.deepEqual(totals(rows)[0], { attribute: 'Development', seconds: 4800 });
-  const csv = toCsv(rows);
-  assert.ok(csv.startsWith('Issue,Summary,Project,Author,Started,Time spent (h),Seconds,Attribute,Comment\r\n'));
-  assert.ok(csv.includes('"Login, ""fast"""'));
+  assert.deepEqual(rows.map((r) => `${r.date} ${r.issue} ${r.values.firma || '-'}`),
+    ['2026-12-01 VS-4 Enea', '2026-12-02 TECH-7 -', '2026-12-05 VS-4 PKO BP']);
+  assert.equal(rows[1].product, 'Vercly Core');
+  assert.equal(rows[1].epic, 'TECH-1');
+  assert.equal(rows[0].accountId, 'acc-1');
+  assert.deepEqual(exportRows(logs, issues, CFG, { ...range, project: 'TECH' }).map((r) => r.issue), ['TECH-7']);
+  assert.deepEqual(exportRows(logs, issues, CFG, { ...range, fieldId: 'firma', valueId: 'none' }).map((r) => r.issue), ['TECH-7']);
+  assert.deepEqual(exportRows(logs, issues, CFG, { ...range, fieldId: 'firma', valueId: 'enea' }).length, 1);
+  assert.deepEqual(totals(rows, 'firma'), [{ label: '(none)', seconds: 7200 }, { label: 'Enea', seconds: 3600 }, { label: 'PKO BP', seconds: 1800 }]);
+  assert.deepEqual(csvColumns(CFG), ['Date', 'Account ID', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary',
+    'Product', 'Firma', 'Branża', 'Hours', 'Seconds', 'Started', 'Comment']);
+  const csv = toCsv(rows, CFG).split('\r\n');
+  assert.equal(csv[2], '2026-12-02,acc-3,Ann,TECH-7,Integracja SSO,TECH,TECH-1,Logowanie,Vercly Core,,,2.00,7200,2026-12-02T09:00:00.000+0100,');
   assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
+  assert.equal(csvCell('a, "b"'), '"a, ""b"""');
 });
 
 test('bulk export helpers: search starts 31 days before the range; batches of 1000', () => {
   assert.equal(new Date(sinceMs('2026-12-01')).toISOString(), '2026-10-31T00:00:00.000Z');
-  const ids = Array.from({ length: 2500 }, (_, i) => i);
-  assert.deepEqual(chunks(ids, 1000).map((c) => c.length), [1000, 1000, 500]);
+  assert.deepEqual(chunks(Array.from({ length: 2500 }, (_, i) => i), 1000).map((c) => c.length), [1000, 1000, 500]);
   assert.deepEqual(chunks([], 1000), []);
 });
