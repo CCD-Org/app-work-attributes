@@ -1,23 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LEGACY_KEY, PROPERTY_KEY, chunks, csvCell, csvColumns, epicOf, exportRows, fieldStates, fieldText, formatDuration, migrate,
+  LEGACY_KEY, PROPERTY_KEY, allRules, chunks, csvCell, csvColumns, epicOf, exportRows, fieldStates, fieldText, formatDuration, migrate,
   parseDuration, pickValues, sinceMs, slugId, startedAt, toCsv, totals, validateConfig, valuesOf, worklogRequest,
 } from '../src/lib/attributes.js';
 
 const CFG = {
-  version: 2,
+  version: 3,
   fields: [
-    { id: 'firma', label: 'Firma', active: true, options: [
-      { id: 'enea', label: 'Enea', active: true }, { id: 'pko-bp', label: 'PKO BP', active: true },
-      { id: 'do-przypisania', label: 'Do przypisania', active: true }, { id: 'old-co', label: 'Old Co', active: false }] },
-    { id: 'branza', label: 'Branża', active: true, options: [
-      { id: 'banki', label: 'banki', active: true }, { id: 'leasing', label: 'leasing', active: true }] },
-  ],
-  rules: [
-    { id: 'sianie', jql: 'project = VS AND summary ~ SIANIE', states: { branza: 'required' } },
-    { id: 'opieka', jql: 'project = VS AND summary ~ OPIEKA', states: { firma: 'required' } },
-    { id: 'tech', jql: 'project = TECH', states: { firma: 'optional' } },
+    { id: 'firma', label: 'Firma', active: true,
+      options: [
+        { id: 'enea', label: 'Enea', active: true }, { id: 'pko-bp', label: 'PKO BP', active: true },
+        { id: 'do-przypisania', label: 'Do przypisania', active: true }, { id: 'old-co', label: 'Old Co', active: false }],
+      rules: [
+        { id: 'f-opieka', jql: 'project = VS AND summary ~ OPIEKA', state: 'required' },
+        { id: 'f-tech', jql: 'project = TECH', state: 'optional' }] },
+    { id: 'branza', label: 'Branża', active: true,
+      options: [{ id: 'banki', label: 'banki', active: true }, { id: 'leasing', label: 'leasing', active: true }],
+      rules: [{ id: 'b-sianie', jql: 'project = VS AND summary ~ SIANIE', state: 'required' }] },
   ],
   productField: 'customfield_10050',
 };
@@ -34,56 +34,74 @@ test('ids are stable slugs, unique, Polish letters folded', () => {
 });
 
 test('v1 config migrates to one field with an all-issues rule', () => {
-  const v1 = { required: true, options: [{ id: 'dev', label: 'Development', active: true }] };
-  const m = migrate(v1);
-  assert.equal(m.version, 2);
-  assert.deepEqual(m.fields.map((f) => [f.id, f.label]), [['attribute', 'Work attribute']]);
-  assert.deepEqual(m.rules, [{ id: 'all', jql: '', states: { attribute: 'required' } }]);
-  assert.deepEqual(migrate(null), { version: 2, fields: [], rules: [], productField: '' });
+  const m = migrate({ required: true, options: [{ id: 'dev', label: 'Development', active: true }] });
+  assert.equal(m.version, 3);
+  assert.deepEqual(m.fields.map((f) => [f.id, f.label, f.rules]), [['attribute', 'Work attribute', [{ id: 'all', jql: '', state: 'required' }]]]);
+  assert.deepEqual(migrate(null), { version: 3, fields: [], productField: '' });
 });
 
-test('config: several fields with own options; removed fields/options kept inactive', () => {
+test('v2 shared rules move into each field they set', () => {
+  const v2 = {
+    version: 2, productField: 'customfield_1',
+    fields: [{ id: 'firma', label: 'Firma', active: true, options: [] }, { id: 'branza', label: 'Branża', active: true, options: [] }],
+    rules: [{ id: 'r1', jql: 'project = VS', states: { firma: 'required', branza: 'optional' } },
+      { id: 'r2', jql: '', states: { branza: 'required' } }],
+  };
+  const m = migrate(v2);
+  assert.equal(m.productField, 'customfield_1');
+  assert.deepEqual(m.fields[0].rules, [{ id: 'r1-firma', jql: 'project = VS', state: 'required' }]);
+  assert.deepEqual(m.fields[1].rules, [{ id: 'r1-branza', jql: 'project = VS', state: 'optional' }, { id: 'r2-branza', jql: '', state: 'required' }]);
+});
+
+test('config: fields with own options and rules; removed fields/options kept inactive', () => {
   const r = validateConfig({
-    fields: [{ id: 'firma', label: 'Firma', options: [{ id: 'enea', label: 'Enea' }, { label: 'Grupa Orlen' }] }],
-    rules: [{ jql: 'project = VS', states: { firma: 'required' } }],
+    fields: [{ id: 'firma', label: 'Firma', options: [{ id: 'enea', label: 'Enea' }, { label: 'Grupa Orlen' }],
+      rules: [{ jql: 'project = VS', state: 'required' }, { id: 'f-tech', jql: ' project = TECH ', state: 'optional' }] }],
   }, CFG);
   assert.equal(r.error, undefined);
   const firma = r.config.fields.find((f) => f.id === 'firma');
   assert.deepEqual(firma.options.filter((o) => o.active).map((o) => o.id), ['enea', 'grupa-orlen']);
   assert.ok(firma.options.some((o) => o.id === 'pko-bp' && o.active === false));
+  assert.deepEqual(firma.rules.map((x) => [x.jql, x.state]), [['project = VS', 'required'], ['project = TECH', 'optional']]);
+  assert.equal(firma.rules[1].id, 'f-tech');
+  assert.ok(firma.rules[0].id.startsWith('firma-r'));
   assert.equal(r.config.fields.find((f) => f.id === 'branza').active, false);
   assert.equal(r.config.productField, '');
 });
 
-test('config: rule errors - unknown field, no state, required without options, duplicates, bad product field', () => {
-  const base = { fields: [{ label: 'Firma', options: [{ label: 'Enea' }] }, { label: 'Branża', options: [] }] };
-  assert.match(validateConfig({ ...base, rules: [{ jql: '', states: { nope: 'required' } }] }).error, /unknown field/);
-  assert.match(validateConfig({ ...base, rules: [{ jql: 'project = VS', states: { firma: 'hidden' } }] }).error, /at least one field/);
-  assert.match(validateConfig({ ...base, rules: [{ jql: '', states: { branza: 'required' } }] }).error, /no active options/);
-  assert.equal(validateConfig({ ...base, rules: [{ jql: '', states: { branza: 'optional' } }] }).error, undefined);
+test('config errors name the field and rule', () => {
+  assert.match(validateConfig({ fields: [{ label: 'Firma', options: [{ label: 'Enea' }], rules: [{ jql: '', state: 'hidden' }] }] }).error,
+    /Firma, rule 1: choose Optional or Required/);
+  assert.match(validateConfig({ fields: [{ label: 'Branża', options: [], rules: [{ jql: '', state: 'required' }] }] }).error,
+    /Branża, rule 1: the field is required but has no active options/);
+  assert.equal(validateConfig({ fields: [{ label: 'Branża', options: [], rules: [{ jql: '', state: 'optional' }] }] }).error, undefined);
   assert.match(validateConfig({ fields: [{ label: 'Firma' }, { label: 'firma' }] }).error, /Duplicate field/);
   assert.match(validateConfig({ fields: [], productField: 'drop table' }).error, /product field/);
 });
 
-test('field states from matched rules: required wins, unmatched hidden, inactive options dropped', () => {
+test('all rules of active fields carry their field; field states from matched rules', () => {
+  assert.deepEqual(allRules(CFG).map((r) => [r.id, r.fieldId]), [['f-opieka', 'firma'], ['f-tech', 'firma'], ['b-sianie', 'branza']]);
+  assert.deepEqual(allRules({ ...CFG, fields: [{ ...CFG.fields[0], active: false }] }), []);
   assert.deepEqual(fieldStates(CFG, []), []);
-  assert.deepEqual(fieldStates(CFG, ['sianie']).map((f) => [f.id, f.state]), [['branza', 'required']]);
-  const both = fieldStates(CFG, ['opieka', 'tech']);
+  assert.deepEqual(fieldStates(CFG, ['b-sianie']).map((f) => [f.id, f.state]), [['branza', 'required']]);
+  const both = fieldStates(CFG, ['f-opieka', 'f-tech']);
   assert.deepEqual(both.map((f) => [f.id, f.state]), [['firma', 'required']]);
   assert.ok(!both[0].options.some((o) => o.id === 'old-co'));
-  assert.deepEqual(fieldStates(CFG, ['tech']).map((f) => f.state), ['optional']);
+  assert.deepEqual(fieldStates(CFG, ['f-tech']).map((f) => f.state), ['optional']);
 });
 
 test('values: required enforced, optional may be empty, inactive rejected', () => {
-  const fields = fieldStates(CFG, ['opieka']);
+  const fields = fieldStates(CFG, ['f-opieka']);
   assert.match(pickValues({}, fields).error, /Choose Firma/);
   assert.match(pickValues({ firma: 'old-co' }, fields).error, /no longer available/);
   assert.deepEqual(pickValues({ firma: 'enea', branza: 'banki' }, fields).values, { firma: { id: 'enea', label: 'Enea' } });
-  assert.deepEqual(pickValues({}, fieldStates(CFG, ['tech'])).values, {});
+  assert.deepEqual(pickValues({}, fieldStates(CFG, ['f-tech'])).values, {});
 });
 
 test('worklog request stores all chosen values in one worklog property', () => {
-  const fields = fieldStates({ ...CFG, rules: [{ id: 'x', jql: '', states: { firma: 'required', branza: 'optional' } }] }, ['x']);
+  const cfg = { ...CFG, fields: [{ ...CFG.fields[0], rules: [{ id: 'x', jql: '', state: 'required' }] },
+    { ...CFG.fields[1], rules: [{ id: 'y', jql: '', state: 'optional' }] }] };
+  const fields = fieldStates(cfg, ['x', 'y']);
   const ok = worklogRequest({ timeSpent: '1h', date: '2026-12-08', time: '10:00', tzOffset: -60,
     values: { firma: 'pko-bp', branza: 'banki' }, comment: 'Demo' }, fields);
   assert.deepEqual(ok.body.properties, [{ key: PROPERTY_KEY, value: {

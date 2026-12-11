@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import {
-  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
+  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
   migrate, pickValues, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 
@@ -46,16 +46,16 @@ async function timeTracking() {
   }
 }
 
-/** Id regul, ktore pasuja do zgloszenia: pusty JQL = wszystkie zgloszenia, reszta jednym wywolaniem /jql/match. */
+/** Id regul (ze wszystkich pol), ktore pasuja do zgloszenia: pusty JQL = wszystkie zgloszenia,
+ * reszta jednym wywolaniem /jql/match (ten sam JQL w kilku regulach sprawdzany raz). */
 async function matchedRules(cfg, issueId) {
-  const all = cfg.rules.filter((r) => !r.jql).map((r) => r.id);
-  const withJql = cfg.rules.filter((r) => r.jql);
-  if (!withJql.length) return all;
-  const r = await jira('POST', route`/rest/api/3/jql/match`, { issueIds: [Number(issueId)], jqls: withJql.map((x) => x.jql) });
-  (r.matches || []).forEach((m, i) => {
-    if ((m.matchedIssues || []).map(String).includes(String(issueId))) all.push(withJql[i].id);
-  });
-  return all;
+  const rules = allRules(cfg);
+  const matched = rules.filter((r) => !r.jql).map((r) => r.id);
+  const jqls = [...new Set(rules.filter((r) => r.jql).map((r) => r.jql))];
+  if (!jqls.length) return matched;
+  const res = await jira('POST', route`/rest/api/3/jql/match`, { issueIds: [Number(issueId)], jqls });
+  const hits = new Set(jqls.filter((_, i) => (res.matches?.[i]?.matchedIssues || []).map(String).includes(String(issueId))));
+  return [...matched, ...rules.filter((r) => r.jql && hits.has(r.jql)).map((r) => r.id)];
 }
 
 async function issueFields(cfg, context) {
@@ -84,13 +84,16 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
   if (!(await isAdmin())) return { error: 'Only Jira administrators can change work attributes' };
   const r = validateConfig(payload?.config, await kvs.get(CONFIG_KEY));
   if (r.error) return r;
-  const withJql = r.config.rules.filter((x) => x.jql);
+  const withJql = allRules(r.config).filter((x) => x.jql);
   if (withJql.length) {
     const p = await jira('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: withJql.map((x) => x.jql) });
-    const bad = (p.queries || []).map((q, i) => ({ q, i })).filter(({ q }) => q.errors?.length);
+    const bad = (p.queries || []).map((q, i) => ({ q, rule: withJql[i] })).filter(({ q }) => q.errors?.length);
     if (bad.length) {
-      const pos = (i) => r.config.rules.indexOf(withJql[i]) + 1;
-      return { error: bad.map(({ q, i }) => `Rule ${pos(i)}: ${q.errors.join('; ')}`).join(' | ') };
+      const where = ({ fieldId, fieldLabel, id }) => {
+        const f = r.config.fields.find((x) => x.id === fieldId);
+        return `${fieldLabel}, rule ${f.rules.findIndex((x) => x.id === id) + 1}`;
+      };
+      return { error: bad.map(({ q, rule }) => `${where(rule)}: ${q.errors.join('; ')}`).join(' | ') };
     }
   }
   await kvs.set(CONFIG_KEY, r.config);

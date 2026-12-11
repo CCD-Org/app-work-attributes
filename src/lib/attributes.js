@@ -1,34 +1,49 @@
 // Logika atrybutow pracy (bez zaleznosci od Forge - testowana przez node --test).
 // Konfiguracja calej instancji (Forge storage): pola wyboru (np. Firma, Branza), kazde z wlasna lista opcji,
-// reguly JQL (ktore pole pokazac i czy wymagane) i pole "produkt" na epiku. Wartosci worklogu: wlasciwosc PROPERTY_KEY.
+// w kazdym polu reguly JQL (na ktorych zgloszeniach pole jest opcjonalne / wymagane) i pole "produkt" na epiku. Wartosci worklogu: wlasciwosc PROPERTY_KEY.
 
 export const PROPERTY_KEY = 'work-attributes';   // { <id pola>: { id, label } }
 export const LEGACY_KEY = 'work-attribute';      // v1: { id, label } jednego atrybutu
 export const LEGACY_FIELD = 'attribute';
 export const NONE = '(none)';
-export const STATES = ['hidden', 'optional', 'required'];
-export const DEFAULT_CONFIG = { version: 2, fields: [], rules: [], productField: '' };
+export const STATES = ['optional', 'required'];
+export const DEFAULT_CONFIG = { version: 3, fields: [], productField: '' };
 
 /** Etykieta -> id (slug), unikalne wzgledem istniejacych. Id sie nie zmienia przy zmianie nazwy. */
 export function slugId(label, taken = []) {
-  const base = String(label).replace(/ł/g, 'l').replace(/Ł/g, 'L').normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '').toLowerCase()
+  const base = String(label).replace(/\u0142/g, 'l').replace(/\u0141/g, 'L').normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'option';
   let id = base;
   for (let n = 2; taken.includes(id); n += 1) id = `${base}-${n}`;
   return id;
 }
 
-/** Konfiguracja v1 (jedna lista + "required") -> v2 (pole "Work attribute" + regula dla wszystkich zgloszen). */
+/** Starsze konfiguracje -> v3 (reguly JQL w kazdym polu):
+ * v1 (jedna lista + "required") -> pole "Work attribute" z regula dla wszystkich zgloszen;
+ * v2 (reguly wspolne: JQL + stan kazdego pola) -> kazda regula trafia do pol, dla ktorych miala stan. */
 export function migrate(cfg) {
   if (!cfg) return structuredClone(DEFAULT_CONFIG);
-  if (cfg.version === 2) return { ...structuredClone(DEFAULT_CONFIG), ...cfg };
+  if (cfg.version === 3) return { ...structuredClone(DEFAULT_CONFIG), ...cfg };
+  if (cfg.version === 2) {
+    return {
+      version: 3,
+      productField: cfg.productField || '',
+      fields: (cfg.fields || []).map((f) => ({
+        ...f,
+        rules: (cfg.rules || []).filter((r) => STATES.includes(r.states?.[f.id]))
+          .map((r) => ({ id: `${r.id}-${f.id}`, jql: r.jql || '', state: r.states[f.id] })),
+      })),
+    };
+  }
   const options = cfg.options || [];
   return {
-    version: 2,
-    fields: options.length ? [{ id: LEGACY_FIELD, label: 'Work attribute', active: true, options }] : [],
-    rules: options.length ? [{ id: 'all', jql: '', states: { [LEGACY_FIELD]: cfg.required === false ? 'optional' : 'required' } }] : [],
+    version: 3,
     productField: '',
+    fields: options.length ? [{
+      id: LEGACY_FIELD, label: 'Work attribute', active: true, options,
+      rules: [{ id: 'all', jql: '', state: cfg.required === false ? 'optional' : 'required' }],
+    }] : [],
   };
 }
 
@@ -51,6 +66,21 @@ function validateOptions(field, previous) {
   return { options };
 }
 
+function validateRules(field, options) {
+  const rules = [];
+  for (const [i, r] of (field.rules || []).entries()) {
+    const where = `${field.label}, rule ${i + 1}`;
+    const jql = String(r.jql || '').trim();
+    if (jql.length > 2000) return { error: `${where}: JQL too long` };
+    if (!STATES.includes(r.state)) return { error: `${where}: choose Optional or Required` };
+    if (r.state === 'required' && field.active !== false && !options.some((o) => o.active)) {
+      return { error: `${where}: the field is required but has no active options` };
+    }
+    rules.push({ id: r.id || `${slugId(field.label)}-r${Date.now().toString(36)}${i}`, jql, state: r.state });
+  }
+  return { rules };
+}
+
 /** Konfiguracja od administratora -> { config } albo { error }. JQL regul sprawdza resolver (API Jira). */
 export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
   const previous = migrate(previousRaw);
@@ -63,48 +93,37 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
     if (seen.has(label.toLowerCase())) return { error: `Duplicate field: ${label}` };
     seen.add(label.toLowerCase());
     const id = f.id || slugId(label, [...fields.map((x) => x.id), ...previous.fields.map((x) => x.id)]);
-    const prev = previous.fields.find((x) => x.id === id);
-    const r = validateOptions({ ...f, label }, prev);
+    const o = validateOptions({ ...f, label }, previous.fields.find((x) => x.id === id));
+    if (o.error) return o;
+    const r = validateRules({ ...f, label }, o.options);
     if (r.error) return r;
-    fields.push({ id, label, active: f.active !== false, options: r.options });
+    fields.push({ id, label, active: f.active !== false, options: o.options, rules: r.rules });
   }
   for (const old of previous.fields) {   // pole tez sie wylacza, nie usuwa (historia eksportu)
     if (!fields.some((f) => f.id === old.id)) fields.push({ ...old, active: false });
   }
-  const rules = [];
-  for (const [i, r] of (input?.rules || []).entries()) {
-    const jql = String(r.jql || '').trim();
-    if (jql.length > 2000) return { error: `Rule ${i + 1}: JQL too long` };
-    const states = {};
-    for (const [fid, st] of Object.entries(r.states || {})) {
-      if (!fields.some((f) => f.id === fid)) return { error: `Rule ${i + 1}: unknown field ${fid}` };
-      if (!STATES.includes(st)) return { error: `Rule ${i + 1}: unknown state ${st}` };
-      if (st !== 'hidden') states[fid] = st;
-    }
-    if (!Object.keys(states).length) return { error: `Rule ${i + 1}: choose at least one field as optional or required` };
-    for (const [fid, st] of Object.entries(states)) {
-      const f = fields.find((x) => x.id === fid);
-      if (st === 'required' && !f.options.some((o) => o.active)) {
-        return { error: `Rule ${i + 1}: field ${f.label} is required but has no active options` };
-      }
-    }
-    rules.push({ id: r.id || `r${Date.now().toString(36)}${i}`, jql, states });
-  }
   const productField = String(input?.productField || '').trim();
   if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
-  return { config: { version: 2, fields, rules, productField } };
+  return { config: { version: 3, fields, productField } };
+}
+
+/** Reguly aktywnych pol (do dopasowania JQL): [{ id, jql, fieldId, state }]. */
+export function allRules(cfg) {
+  return cfg.fields.filter((f) => f.active !== false)
+    .flatMap((f) => (f.rules || []).map((r) => ({ ...r, fieldId: f.id, fieldLabel: f.label })));
 }
 
 /** Reguly pasujace do zgloszenia -> pola do pokazania: [{ id, label, state, options (aktywne) }].
- * Pole wymagane, jesli ktorakolwiek pasujaca regula tak mowi; brak pasujacej reguly = pole ukryte. */
+ * Pole wymagane, jesli ktorakolwiek jego pasujaca regula tak mowi; brak pasujacej reguly = pole ukryte. */
 export function fieldStates(cfg, matchedRuleIds) {
-  const rank = { hidden: 0, optional: 1, required: 2 };
-  const out = {};
-  for (const r of cfg.rules.filter((x) => matchedRuleIds.includes(x.id))) {
-    for (const [fid, st] of Object.entries(r.states)) if (rank[st] > rank[out[fid] || 'hidden']) out[fid] = st;
+  const out = [];
+  for (const f of cfg.fields.filter((x) => x.active !== false)) {
+    const hit = (f.rules || []).filter((r) => matchedRuleIds.includes(r.id));
+    if (!hit.length) continue;
+    out.push({ id: f.id, label: f.label, state: hit.some((r) => r.state === 'required') ? 'required' : 'optional',
+      options: f.options.filter((o) => o.active) });
   }
-  return cfg.fields.filter((f) => f.active && out[f.id])
-    .map((f) => ({ id: f.id, label: f.label, state: out[f.id], options: f.options.filter((o) => o.active) }));
+  return out;
 }
 
 /** "1h 30m", "2d", "45m", "1.5h", "1w" -> sekundy (dzien/tydzien wg ustawien time tracking) albo null. */
