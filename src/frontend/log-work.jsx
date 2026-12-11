@@ -12,7 +12,7 @@ const App = () => {
   const [timeSpent, setTimeSpent] = useState('');
   const [date, setDate] = useState(today());
   const [time, setTime] = useState(nowTime());
-  const [attribute, setAttribute] = useState(null);
+  const [values, setValues] = useState({});
   const [comment, setComment] = useState('');
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -23,7 +23,8 @@ const App = () => {
     setSaving(true);
     setError(null);
     const r = await invoke('logWork', {
-      timeSpent, date, time, tzOffset: new Date().getTimezoneOffset(), attributeId: attribute?.value || '', comment,
+      timeSpent, date, time, tzOffset: new Date().getTimezoneOffset(), comment,
+      values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v?.value || ''])),
     }).catch((e) => ({ error: String(e?.message || e) }));
     setSaving(false);
     if (r.error) setError(r.error);
@@ -32,13 +33,9 @@ const App = () => {
 
   if (!form) return error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : <Spinner label="Loading" />;
   if (form.error) return <SectionMessage appearance="error"><Text>{form.error}</Text></SectionMessage>;
-  const options = form.options.map((o) => ({ label: o.label, value: o.id }));
 
   return (
     <Stack space="space.150">
-      {form.required && !options.length && (
-        <SectionMessage appearance="warning"><Text>No work attributes are configured yet - ask a Jira administrator (Apps - Work attributes).</Text></SectionMessage>
-      )}
       <Stack space="space.050">
         <Label labelFor="time-spent">Time spent<RequiredAsterisk /></Label>
         <Textfield id="time-spent" placeholder="e.g. 1h 30m" value={timeSpent} onChange={(e) => setTimeSpent(e.target.value)} />
@@ -51,11 +48,14 @@ const App = () => {
         <Label labelFor="started-time">Time started (HH:MM)<RequiredAsterisk /></Label>
         <Textfield id="started-time" value={time} onChange={(e) => setTime(e.target.value)} />
       </Stack>
-      <Stack space="space.050">
-        <Label labelFor="attribute">Work attribute{form.required && <RequiredAsterisk />}</Label>
-        <Select inputId="attribute" options={options} value={attribute} onChange={(v) => setAttribute(v)}
-          isClearable={!form.required} placeholder="Choose..." />
-      </Stack>
+      {form.fields.map((f) => (
+        <Stack space="space.050" key={f.id}>
+          <Label labelFor={`field-${f.id}`}>{f.label}{f.state === 'required' && <RequiredAsterisk />}</Label>
+          <Select inputId={`field-${f.id}`} options={f.options.map((o) => ({ label: o.label, value: o.id }))}
+            value={values[f.id] || null} onChange={(v) => setValues({ ...values, [f.id]: v })}
+            isClearable={f.state !== 'required'} placeholder="Choose..." />
+        </Stack>
+      ))}
       <Stack space="space.050">
         <Label labelFor="comment">Work description</Label>
         <TextArea id="comment" value={comment} onChange={(e) => setComment(e.target.value)} />

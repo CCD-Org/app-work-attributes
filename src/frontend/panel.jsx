@@ -13,39 +13,47 @@ const App = () => {
     .catch((e) => setError(String(e?.message || e)));
   useEffect(() => { load(); }, []);
 
-  const set = async (id) => {
-    const r = await invoke('setAttribute', { worklogId: id, attributeId: picked[id]?.value });
+  const set = async (worklogId, fieldId) => {
+    const r = await invoke('setValue', { worklogId, fieldId, valueId: picked[`${worklogId}:${fieldId}`]?.value });
     if (r.error) setError(r.error);
     else { setError(null); load(); }
   };
 
   if (error && !data) return <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>;
   if (!data) return <Spinner label="Loading worklogs" />;
-  const options = data.options.map((o) => ({ label: o.label, value: o.id }));
-  const head = { cells: ['Started', 'Author', 'Time', 'Attribute'].map((c) => ({ key: c, content: c })) };
+  const optionsOf = (fid) => (data.fields.find((f) => f.id === fid)?.options || []).map((o) => ({ label: o.label, value: o.id }));
+  const head = { cells: [{ key: 's', content: 'Started' }, { key: 'a', content: 'Author' }, { key: 't', content: 'Time' },
+    ...data.columns.map((c) => ({ key: c.id, content: c.label }))] };
   const rows = data.worklogs.map((w) => ({
     key: w.id,
     cells: [
-      { key: 'Started', content: String(w.started).slice(0, 16).replace('T', ' ') },
-      { key: 'Author', content: w.author },
-      { key: 'Time', content: w.time },
-      {
-        key: 'Attribute',
-        content: w.attribute.id ? <Lozenge appearance="inprogress">{w.attribute.label}</Lozenge> : (
-          <Inline space="space.050" alignBlock="center">
-            <Select options={options} value={picked[w.id] || null} placeholder="Set..." spacing="compact"
-              onChange={(v) => setPicked({ ...picked, [w.id]: v })} />
-            <Button isDisabled={!picked[w.id]} onClick={() => set(w.id)}>Save</Button>
-          </Inline>
-        ),
-      },
+      { key: 's', content: String(w.started).slice(0, 16).replace('T', ' ') },
+      { key: 'a', content: w.author },
+      { key: 't', content: w.time },
+      ...data.columns.map((c) => {
+        const v = w.values[c.id];
+        const k = `${w.id}:${c.id}`;
+        if (v) return { key: c.id, content: <Lozenge appearance="inprogress">{v.label}</Lozenge> };
+        if (!c.editable) return { key: c.id, content: '-' };
+        return {
+          key: c.id,
+          content: (
+            <Inline space="space.050" alignBlock="center">
+              <Select options={optionsOf(c.id)} value={picked[k] || null} placeholder="Set..." spacing="compact"
+                onChange={(o) => setPicked({ ...picked, [k]: o })} />
+              <Button isDisabled={!picked[k]} onClick={() => set(w.id, c.id)}>Save</Button>
+            </Inline>
+          ),
+        };
+      }),
     ],
   }));
   return (
     <Stack space="space.100">
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
+      {!data.columns.length && <Text>No work attribute fields apply to this issue.</Text>}
       <DynamicTable head={head} rows={rows} emptyView="No work logged on this issue" />
-      <Text>Log new work with the attribute: More actions (...) - Log work (with category).</Text>
+      {data.columns.length > 0 && <Text>Log new work with the fields: More actions (...) - Log work (with category).</Text>}
     </Stack>
   );
 };
