@@ -9,14 +9,16 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 |---|---|---|
 | `jira:issueAction` | zgloszenie - More actions (...) | **Log work (with category)**: czas, data/godzina, pola wg regul (wymagane / opcjonalne), opis; obok natywnego Log work |
 | `jira:issuePanel` | zgloszenie | **Work log categories**: worklogi z wartosciami pol; uzupelnienie brakujacych (np. po natywnym Log work) |
-| `jira:adminPage` | Ustawienia - Apps | **Work attributes**: pola i ich opcje, reguly JQL, pole "produkt" na epiku - zapis tylko administratorzy Jira |
+| `jira:adminPage` | Ustawienia - Apps | **Work attributes**: biezace pola (opcje + reguly JQL kazdego pola), pole "produkt" na epiku; osobna sekcja **Add a new field** - zapis tylko administratorzy Jira |
 | `jira:globalPage` | Apps | **Worklog export**: zakres dat, projekt, filtr pola/wartosci -> CSV (do skopiowania) i tabela, sumy |
 
 - **Pola i opcje** w Forge storage (jedna konfiguracja na instancje); pola i opcje sie **wylacza, nie usuwa** - stare worklogi
   i eksport zachowuja etykiete; zmiana nazwy dziala tez wstecz (wartosci zapisane po stalym `id`)
-- **Reguly JQL**: pole jest pokazane na zgloszeniu, gdy pasuje regula ustawiajaca je na Optional/Required (Required wygrywa);
-  pusty JQL = wszystkie zgloszenia; brak pasujacej reguly = pole ukryte. Dopasowanie jednym wywolaniem `/rest/api/3/jql/match`,
-  JQL sprawdzany przy zapisie (`/jql/parse?validation=strict`). Przyklad: `project = VS AND issuetype = Task AND summary ~ "OPIEKA"` -> Firma wymagana
+- **Reguly JQL w kazdym polu**: pole jest pokazane na zgloszeniu, gdy pasuje ktorakolwiek z jego regul (JQL -> Optional / Required;
+  Required wygrywa); pusty JQL = wszystkie zgloszenia; brak pasujacej reguly = pole ukryte. Dopasowanie regul wszystkich pol jednym
+  wywolaniem `/rest/api/3/jql/match` (ten sam JQL raz), JQL sprawdzany przy zapisie (`/jql/parse?validation=strict`, blad z nazwa pola
+  i numerem reguly). Przyklad: Firma - `project = VS AND key in (VS-2, VS-3, VS-4)` -> Required; Branza - `key = VS-1` -> Required.
+  Konfiguracje v1 i v2 (reguly wspolne dla pol) migrowane automatycznie
 - wartosci = wlasciwosc worklogu `work-attributes` (`{ <pole>: {id, label} }`), zapisywana w tym samym wywolaniu co worklog;
   worklogi z v1 (`work-attribute`) sa czytane jako pole `attribute` (konfiguracja v1 migrowana automatycznie)
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,
