@@ -7,6 +7,7 @@ import { invoke } from '@forge/bridge';
 
 const CARD = xcss({ borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width', borderRadius: 'border.radius' });
 const NEW_CARD = xcss({ backgroundColor: 'elevation.surface.sunken', borderRadius: 'border.radius' });
+const RULE = xcss({ backgroundColor: 'elevation.surface.sunken', borderRadius: 'border.radius', width: '100%' });
 const STATE_OPTIONS = [{ label: 'Optional', value: 'optional' }, { label: 'Required', value: 'required' }];
 const EMPTY_FIELD = { label: '', active: true, options: [], rules: [] };
 
@@ -48,19 +49,20 @@ const Rules = ({ field, admin, onChange, idPrefix }) => {
       <Heading as="h5">Where the field appears (JQL rules)</Heading>
       <Text>The field is shown on issues matching any rule; Required wins over Optional. Empty JQL = all issues. No rule = field not shown.</Text>
       {field.rules.map((r, i) => (
-        <Inline key={r.id || `new-${i}`} space="space.100" alignBlock="end" shouldWrap>
-          <Stack space="space.050">
+        <Box key={r.id || `new-${i}`} padding="space.100" xcss={RULE}>
+          {/* JQL na cala szerokosc karty (Stack rozciaga dzieci), stan i usuniecie w wierszu pod spodem */}
+          <Stack space="space.075">
             <Label labelFor={`${idPrefix}-jql-${i}`}>{`Rule ${i + 1} - JQL`}</Label>
-            <TextArea id={`${idPrefix}-jql-${i}`} isReadOnly={!admin} value={r.jql} minimumRows={1} resize="smart"
-              placeholder='e.g. project = VS AND key in (VS-2, VS-3)' onChange={(e) => set(i, { jql: e.target.value })} />
+            <TextArea id={`${idPrefix}-jql-${i}`} isReadOnly={!admin} value={r.jql} minimumRows={3} resize="vertical" isMonospaced
+              placeholder='e.g. project = VS AND key in (VS-2, VS-3, VS-4)' onChange={(e) => set(i, { jql: e.target.value })} />
+            <Inline space="space.100" alignBlock="center">
+              <Label labelFor={`${idPrefix}-st-${i}`}>Field is</Label>
+              <Select inputId={`${idPrefix}-st-${i}`} isDisabled={!admin} options={STATE_OPTIONS} spacing="compact"
+                value={STATE_OPTIONS.find((o) => o.value === r.state)} onChange={(o) => set(i, { state: o.value })} />
+              {admin && <Button appearance="subtle" onClick={() => onChange({ ...field, rules: field.rules.filter((_, j) => j !== i) })}>Remove rule</Button>}
+            </Inline>
           </Stack>
-          <Stack space="space.050">
-            <Label labelFor={`${idPrefix}-st-${i}`}>Field is</Label>
-            <Select inputId={`${idPrefix}-st-${i}`} isDisabled={!admin} options={STATE_OPTIONS}
-              value={STATE_OPTIONS.find((o) => o.value === r.state)} onChange={(o) => set(i, { state: o.value })} />
-          </Stack>
-          {admin && <Button appearance="subtle" onClick={() => onChange({ ...field, rules: field.rules.filter((_, j) => j !== i) })}>Remove</Button>}
-        </Inline>
+        </Box>
       ))}
       {admin && <Button onClick={() => onChange({ ...field, rules: [...field.rules, { jql: '', state: 'required' }] })}>Add rule</Button>}
     </Stack>
