@@ -40,7 +40,7 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,
   <kolumna na kazde pole>, Hours, Seconds, Started, Comment`. Epik = rodzic na poziomie epika (dla podzadan - rodzic rodzica),
   produkt = pole wybrane w konfiguracji, czytane z epika
-- **Timesheet (FRG-22)**: strona Apps > Timesheet - wiersz osoby (suma) z wierszami projektow, kolumny = dni (weekendy
+- **Timesheet (FRG-22)**: strona Apps > Worklogs, zakladka Timesheet (domyslna; obok Export) - wiersz osoby (suma) z wierszami projektow, kolumny = dni (weekendy
   wyszarzone, dzisiaj zaznaczone), suma wiersza i dnia; domyslnie biezacy miesiac, 1-3 miesiace (`MAX_MONTHS`), filtr osob;
   dane jak eksport (`collectWorklogs`, uprawnienia uzytkownika), agregacja `src/lib/timesheet.js`; siatka w `Frame` (`static/grid`)
 - **kopiowanie eksportu (FRG-19)**: przyciski **Copy for Excel** (tabulatory - Ctrl+V rozklada na komorki) i **Copy CSV**; UI Kit nie

@@ -44,16 +44,9 @@ modules:
       render: native
   jira:globalPage:
     - key: worklog-export
-      title: Worklog export
+      # Forge: jedna jira:globalPage na aplikacje - zakladki Timesheet (FRG-22, siatka w Frame static/grid) i Export
+      title: Worklogs
       resource: export
-      resolver:
-        function: resolver
-      render: native
-      layout: basic
-    # Timesheet (FRG-22): osoby x projekty (wiersze), dni (kolumny); siatka w Frame (static/grid)
-    - key: timesheet
-      title: Timesheet
-      resource: timesheet
       resolver:
         function: resolver
       render: native
@@ -78,8 +71,6 @@ resources:
     path: src/frontend/admin.jsx
   - key: export
     path: src/frontend/export.jsx
-  - key: timesheet
-    path: src/frontend/timesheet.jsx
   - key: grid
     # siatka Timesheet (FRG-22) - statyczna aplikacja w Frame, budowana przez npm run build
     path: static/grid/build

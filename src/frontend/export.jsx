@@ -4,6 +4,7 @@ import ForgeReconciler, {
   TabPanel, Tabs, Text, Textfield,
 } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
+import { Timesheet } from './timesheet-view';
 
 // Przyciski kopiowania (FRG-19) sa w Frame (static/copy) - UI Kit nie ma dostepu do schowka. Dane: przy zmianie wyniku
 // i gdy Frame zglosi gotowosc (laduje sie pozniej niz strona).
@@ -21,7 +22,7 @@ const iso = (d) => d.toISOString().slice(0, 10);
 const firstOfMonth = () => { const d = new Date(); return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1))); };
 const hours = (s) => (s / 3600).toFixed(2);
 
-const App = () => {
+const Export = () => {
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(iso(new Date()));
   const [project, setProject] = useState('');
@@ -60,7 +61,6 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Heading as="h2">Worklog export</Heading>
       <Text>Worklogs with their work attribute fields, issue (basket), epic and product. Filter, then copy: Copy for Excel pastes straight into cells, Copy CSV gives the CSV text (Excel: Data - From Text/CSV).</Text>
       <Inline space="space.200" alignBlock="end" shouldWrap>
         <Stack space="space.050"><Label labelFor="from">From</Label><DatePicker id="from" value={from} onChange={setFrom} /></Stack>
@@ -94,5 +94,17 @@ const App = () => {
     </Stack>
   );
 };
+
+// Strona Worklogs: Timesheet (FRG-22, domyslna) i eksport CSV
+const App = () => (
+  <Stack space="space.200">
+    <Heading as="h2">Worklogs</Heading>
+    <Tabs id="worklogs">
+      <TabList><Tab>Timesheet</Tab><Tab>Export</Tab></TabList>
+      <TabPanel><Timesheet /></TabPanel>
+      <TabPanel><Export /></TabPanel>
+    </Tabs>
+  </Stack>
+);
 
 ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import ForgeReconciler, { Frame, Heading, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
+import { Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
@@ -26,7 +26,8 @@ const useGridFrame = (payload) => {
   }, [payload]);
 };
 
-const App = () => {
+/** Zakladka Timesheet strony Worklogs (jedna jira:globalPage na aplikacje - Forge). */
+export const Timesheet = () => {
   const months = useMemo(monthOptions, []);
   const [month, setMonth] = useState(months[0]);
   const [span, setSpan] = useState(SPAN[0]);
@@ -66,7 +67,6 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Heading as="h2">Timesheet</Heading>
       <Text>Hours logged per person and project, by day. Shows the worklogs you can see in Jira.</Text>
       <Inline space="space.200" alignBlock="end" shouldWrap>
         <Stack space="space.050"><Label labelFor="month">From month</Label>
@@ -90,5 +90,3 @@ const App = () => {
     </Stack>
   );
 };
-
-ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);
