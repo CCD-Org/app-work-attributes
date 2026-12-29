@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button, CodeBlock, DatePicker, DynamicTable, Frame, Heading, Inline, Label, SectionMessage, Select, Spinner, Stack, Tab, TabList,
-  TabPanel, Tabs, Text, Textfield,
+  Box, TabPanel, Tabs, Text, Textfield,
 } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
 import { Timesheet } from './timesheet-view';
+import { FULL_WIDTH } from './layout';
 
 // Przyciski kopiowania (FRG-19) sa w Frame (static/copy) - UI Kit nie ma dostepu do schowka. Dane: przy zmianie wyniku
 // i gdy Frame zglosi gotowosc (laduje sie pozniej niz strona).
@@ -83,7 +84,7 @@ const Export = () => {
           <Text>{`${data.rows.length} worklogs, ${hours(data.rows.reduce((s, r) => s + r.seconds, 0))} h`
             + (data.totalsBy ? ` - by ${data.totalsBy}: ${data.totals.map((t) => `${t.label} ${hours(t.seconds)} h`).join(', ')}` : '')}</Text>
           <Text>{`Scanned ${data.scanned} worklogs changed since the start of the range (incl. a 31-day margin for back-dated entries).`}</Text>
-          {data.rows.length > 0 && <Frame resource="copy" />}
+          {data.rows.length > 0 && <Box xcss={FULL_WIDTH}><Frame resource="copy" /></Box>}
           <Tabs id="out">
             <TabList><Tab>CSV</Tab><Tab>Table</Tab></TabList>
             <TabPanel><CodeBlock text={data.csv} language="text" /></TabPanel>
@@ -101,8 +102,8 @@ const App = () => (
     <Heading as="h2">Worklogs</Heading>
     <Tabs id="worklogs">
       <TabList><Tab>Timesheet</Tab><Tab>Export</Tab></TabList>
-      <TabPanel><Timesheet /></TabPanel>
-      <TabPanel><Export /></TabPanel>
+      <TabPanel><Box xcss={FULL_WIDTH}><Timesheet /></Box></TabPanel>
+      <TabPanel><Box xcss={FULL_WIDTH}><Export /></Box></TabPanel>
     </Tabs>
   </Stack>
 );
