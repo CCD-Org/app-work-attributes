@@ -1,6 +1,8 @@
 # Work attributes - atrybut pracy przy logowaniu czasu (Story FRG-5).
 # Opcje: konfiguracja calej instancji (strona administracyjna, Forge storage); atrybut = wlasciwosc worklogu "work-attribute".
 # Log work (with category) obok natywnego Log work; panel zgloszenia; eksport worklogow (strona Apps).
+# FRG-15: dostawca time trackingu - po wybraniu aplikacji (Ustawienia - System - Time tracking) Jira ukrywa natywny Log work
+# i zakladke Work log; zostaje Log work (with category) i zakladka Work log aplikacji (jira:issueActivity).
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
 modules:
   jira:issueAction:
@@ -10,6 +12,21 @@ modules:
       resolver:
         function: resolver
       render: native
+  jira:timeTrackingProvider:
+    - key: work-attributes-time-tracking
+      name: Work attributes (Log work with category)
+      adminPage: work-attributes-admin
+  jira:issueActivity:
+    # zastepuje natywna zakladke Work log - tylko gdy aplikacja jest aktywnym dostawca time trackingu
+    - key: work-log-activity
+      title: Work log
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+      displayConditions:
+        timeTrackingProviderEnabled:
+          key: work-attributes-time-tracking
   jira:issuePanel:
     - key: work-attributes-panel
       title: Work log categories

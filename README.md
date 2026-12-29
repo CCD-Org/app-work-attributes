@@ -12,6 +12,10 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 | `jira:adminPage` | Ustawienia - Apps | **Work attributes**: biezace pola (opcje + reguly JQL kazdego pola), pole "produkt" na epiku; osobna sekcja **Add a new field** - zapis tylko administratorzy Jira |
 | `jira:globalPage` | Apps | **Worklog export**: zakres dat, projekt, filtr pola/wartosci -> CSV (do skopiowania) i tabela, sumy |
 
+- **Tylko Log work (with category) (FRG-15)**: modul `jira:timeTrackingProvider` (Preview). Po wybraniu aplikacji w Ustawienia - System -
+  Time tracking (cala instancja) Jira ukrywa natywny przycisk Log work i zakladke Work log, a pole Time tracking przyjmuje tylko
+  pozostaly czas; zakladka **Work log** aplikacji (`jira:issueActivity`, tylko gdy aplikacja jest dostawca) pokazuje worklogi z polami
+  i komentarzem. API worklogow nie jest blokowane (inne aplikacje / skrypty). Cofniecie: wybor dostawcy Jira w tych samych ustawieniach
 - **Pola i opcje** w Forge storage (jedna konfiguracja na instancje); pola i opcje sie **wylacza, nie usuwa** - stare worklogi
   i eksport zachowuja etykiete; zmiana nazwy dziala tez wstecz (wartosci zapisane po stalym `id`)
 - **Reguly JQL w kazdym polu**: pole jest pokazane na zgloszeniu, gdy pasuje ktorakolwiek z jego regul (JQL -> Optional / Required;

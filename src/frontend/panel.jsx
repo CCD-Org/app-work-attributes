@@ -23,7 +23,7 @@ const App = () => {
   if (!data) return <Spinner label="Loading worklogs" />;
   const optionsOf = (fid) => (data.fields.find((f) => f.id === fid)?.options || []).map((o) => ({ label: o.label, value: o.id }));
   const head = { cells: [{ key: 's', content: 'Started' }, { key: 'a', content: 'Author' }, { key: 't', content: 'Time' },
-    ...data.columns.map((c) => ({ key: c.id, content: c.label }))] };
+    ...data.columns.map((c) => ({ key: c.id, content: c.label })), { key: 'c', content: 'Comment' }] };
   const rows = data.worklogs.map((w) => ({
     key: w.id,
     cells: [
@@ -46,6 +46,7 @@ const App = () => {
           ),
         };
       }),
+      { key: 'c', content: w.comment || '' },
     ],
   }));
   return (
@@ -53,7 +54,7 @@ const App = () => {
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {!data.columns.length && <Text>No work attribute fields apply to this issue.</Text>}
       <DynamicTable head={head} rows={rows} emptyView="No work logged on this issue" />
-      {data.columns.length > 0 && <Text>Log new work with the fields: More actions (...) - Log work (with category).</Text>}
+      <Text>Log new work: More actions (...) - Log work (with category).</Text>
     </Stack>
   );
 };
