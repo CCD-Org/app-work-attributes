@@ -251,3 +251,18 @@ test('delete field: worklog property operations', async () => {
   assert.deepEqual(stripOps(undefined, 'branza'), []);
   assert.deepEqual(stripOps([{ key: LEGACY_KEY, value: { id: 'x' } }], 'attribute'), [{ key: LEGACY_KEY, action: 'delete' }]);
 });
+
+test('log work availability rules', async () => {
+  const { logWorkAvailable } = await import('../src/lib/attributes.js');
+  assert.equal(logWorkAvailable(CFG, []), true);   // brak regul = wszedzie
+  const r = validateConfig({ ...CFG, logWorkRules: [{ jql: ' project = CCD ' }, { id: 'lw-2', jql: 'project = RM' }] }, CFG);
+  assert.equal(r.error, undefined);
+  const rules = r.config.logWorkRules;
+  assert.equal(rules[0].jql, 'project = CCD');
+  assert.equal(rules[1].id, 'lw-2');
+  assert.equal(logWorkAvailable(r.config, ['lw-2']), true);
+  assert.equal(logWorkAvailable(r.config, ['f-tech']), false);
+  // usuniecie wszystkich regul -> znowu wszedzie, klucz znika z konfiguracji
+  assert.equal(validateConfig({ ...r.config, logWorkRules: [] }, r.config).config.logWorkRules, undefined);
+  assert.match(validateConfig({ ...CFG, logWorkRules: [{ jql: 'x'.repeat(2001) }] }, CFG).error, /Log work availability, rule 1/);
+});

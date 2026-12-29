@@ -16,6 +16,9 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
   Time tracking (cala instancja) Jira ukrywa natywny przycisk Log work i zakladke Work log, a pole Time tracking przyjmuje tylko
   pozostaly czas; zakladka **Work log** aplikacji (`jira:issueActivity`, tylko gdy aplikacja jest dostawca) pokazuje worklogi z polami
   i komentarzem. API worklogow nie jest blokowane (inne aplikacje / skrypty). Cofniecie: wybor dostawcy Jira w tych samych ustawieniach
+- **Gdzie dostepny jest Log work (with category) (FRG-16)**: reguly JQL w konfiguracji (bez stanu); brak regul = wszystkie zgloszenia,
+  inaczej tylko pasujace (to samo jedno wywolanie `/jql/match` co reguly pol). Poza regulami okno pokazuje komunikat, zapis odrzucany
+  (sprawdzane w resolverze). Przycisk akcji jest widoczny zawsze - warunki wyswietlania modulu nie obsluguja JQL
 - **Pola i opcje** w Forge storage (jedna konfiguracja na instancje); pola i opcje sie **wylacza, nie usuwa** - stare worklogi
   i eksport zachowuja etykiete; zmiana nazwy dziala tez wstecz (wartosci zapisane po stalym `id`)
 - **Reguly JQL w kazdym polu**: pole jest pokazane na zgloszeniu, gdy pasuje ktorakolwiek z jego regul (JQL -> Optional / Required;

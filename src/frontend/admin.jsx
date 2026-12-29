@@ -121,6 +121,32 @@ const DeleteJobs = ({ jobs, onRefresh }) => (
   </Stack>
 );
 
+// Gdzie dostepny jest Log work (with category) (FRG-16): reguly JQL bez stanu; brak regul = wszystkie zgloszenia
+const LogWorkRules = ({ rules, admin, onChange }) => {
+  const set = (i, patch) => onChange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <Box padding="space.200" xcss={CARD}>
+      <Stack space="space.150">
+        <Heading as="h4">Where Log work (with category) is available</Heading>
+        <Text>No rules = available on all issues. With rules, it is available only on issues matching any rule; elsewhere the window shows a message and saving is refused.</Text>
+        <Text>If this app is the time tracking provider, Jira's own Log work is hidden, so outside these rules nobody can log work from the issue.</Text>
+        {rules.map((r, i) => (
+          <Box key={r.id || `new-${i}`} padding="space.100" xcss={RULE}>
+            <Stack space="space.075">
+              <Label labelFor={`lw-jql-${i}`}>{`Rule ${i + 1} - JQL`}</Label>
+              <TextArea id={`lw-jql-${i}`} isReadOnly={!admin} value={r.jql} minimumRows={2} resize="vertical" isMonospaced
+                placeholder="e.g. project in (CCD, CCD2)" onChange={(e) => set(i, { jql: e.target.value })} />
+              {admin && <Inline><Button appearance="subtle" onClick={() => onChange(rules.filter((_, j) => j !== i))}>Remove rule</Button></Inline>}
+            </Stack>
+          </Box>
+        ))}
+        {!rules.length && <Lozenge appearance="success">Available on all issues</Lozenge>}
+        {admin && <Inline><Button onClick={() => onChange([...rules, { jql: '' }])}>Add rule</Button></Inline>}
+      </Stack>
+    </Box>
+  );
+};
+
 const FieldCard = ({ field, admin, onChange, onDelete }) => (
   <Box padding="space.200" xcss={CARD}>
     <Stack space="space.200">
@@ -199,6 +225,7 @@ const App = () => {
       </Stack>
 
       <Stack space="space.200">
+        <LogWorkRules rules={draft.logWorkRules || []} admin={admin} onChange={(logWorkRules) => setDraft({ ...draft, logWorkRules })} />
         <Heading as="h3">Current fields</Heading>
         {!draft.fields.length && <Text>No fields yet - create the first one below.</Text>}
         {draft.fields.map((f, i) => (

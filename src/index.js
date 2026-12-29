@@ -3,7 +3,7 @@ import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
-  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
+  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, logWorkAvailable, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
   adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
@@ -63,7 +63,7 @@ async function timeTracking() {
 /** Id regul (ze wszystkich pol), ktore pasuja do zgloszenia: pusty JQL = wszystkie zgloszenia,
  * reszta jednym wywolaniem /jql/match (ten sam JQL w kilku regulach sprawdzany raz). */
 async function matchedRules(cfg, issueId) {
-  const rules = allRules(cfg);
+  const rules = [...allRules(cfg), ...(cfg.logWorkRules || [])];
   const matched = rules.filter((r) => !r.jql).map((r) => r.id);
   const jqls = [...new Set(rules.filter((r) => r.jql).map((r) => r.jql))];
   if (!jqls.length) return matched;
@@ -75,7 +75,8 @@ async function matchedRules(cfg, issueId) {
 async function issueFields(cfg, context) {
   const issue = context.extension?.issue;
   if (!issue?.id) throw new Error('No issue in context');
-  return { issue, fields: fieldStates(cfg, await matchedRules(cfg, issue.id)) };
+  const matched = await matchedRules(cfg, issue.id);
+  return { issue, fields: fieldStates(cfg, matched), logWork: logWorkAvailable(cfg, matched) };
 }
 
 const safe = (fn) => async (req) => {
@@ -126,12 +127,13 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
   if (!(await isAdmin())) return { error: 'Only Jira administrators can change work attributes' };
   const r = validateConfig(payload?.config, await kvs.get(CONFIG_KEY));
   if (r.error) return r;
-  const withJql = allRules(r.config).filter((x) => x.jql);
+  const withJql = [...allRules(r.config), ...(r.config.logWorkRules || []).map((x) => ({ ...x, logWork: true }))].filter((x) => x.jql);
   if (withJql.length) {
     const p = await jira('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: withJql.map((x) => x.jql) });
     const bad = (p.queries || []).map((q, i) => ({ q, rule: withJql[i] })).filter(({ q }) => q.errors?.length);
     if (bad.length) {
-      const where = ({ fieldId, fieldLabel, id }) => {
+      const where = ({ fieldId, fieldLabel, id, logWork }) => {
+        if (logWork) return `Log work availability, rule ${r.config.logWorkRules.findIndex((x) => x.id === id) + 1}`;
         const f = r.config.fields.find((x) => x.id === fieldId);
         return `${fieldLabel}, rule ${f.rules.findIndex((x) => x.id === id) + 1}`;
       };
@@ -144,12 +146,13 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
 
 // --- Log work (akcja zgloszenia)
 resolver.define('getLogForm', safe(async ({ context }) => {
-  const { fields } = await issueFields(await loadConfig(context), context);
-  return { fields };
+  const { fields, logWork } = await issueFields(await loadConfig(context), context);
+  return logWork ? { fields } : { unavailable: true };
 }));
 
 resolver.define('logWork', safe(async ({ payload, context }) => {
-  const { issue, fields } = await issueFields(await loadConfig(context), context);
+  const { issue, fields, logWork } = await issueFields(await loadConfig(context), context);
+  if (!logWork) return { error: 'Log work (with category) is not available on this issue.' };
   const r = worklogRequest(payload || {}, fields, await timeTracking());
   if (r.error) return r;
   const w = await jira('POST', route`/rest/api/3/issue/${issue.key}/worklog`, r.body);
@@ -159,7 +162,7 @@ resolver.define('logWork', safe(async ({ payload, context }) => {
 // --- panel zgloszenia: worklogi z wartosciami pol, uzupelnienie brakujacych
 resolver.define('getIssueWorklogs', safe(async ({ context }) => {
   const cfg = await loadConfig(context);
-  const { issue, fields } = await issueFields(cfg, context);
+  const { issue, fields, logWork } = await issueFields(cfg, context);
   const r = await jira('GET', route`/rest/api/3/issue/${issue.key}/worklog?expand=properties&maxResults=5000`);
   const worklogs = (r.worklogs || []).map((w) => ({
     id: w.id, author: w.author?.displayName || '', started: w.started, time: formatDuration(w.timeSpentSeconds || 0),
@@ -169,7 +172,7 @@ resolver.define('getIssueWorklogs', safe(async ({ context }) => {
   const used = new Set(worklogs.flatMap((w) => Object.keys(w.values)));
   const columns = cfg.fields.filter((f) => fields.some((x) => x.id === f.id) || used.has(f.id))
     .map((f) => ({ id: f.id, label: f.label, editable: fields.some((x) => x.id === f.id) }));
-  return { worklogs, columns, fields };
+  return { worklogs, columns, fields, logWork };
 }));
 
 resolver.define('setValue', safe(async ({ payload, context }) => {
