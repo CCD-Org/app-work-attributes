@@ -1,6 +1,8 @@
 // Siatka Timesheet (FRG-22): osoba (suma) + wiersze projektow, kolumny = dni, suma wiersza i dnia.
 // Dane z timesheet.jsx przez events (@forge/bridge); renderowanie zwyklym DOM.
 import { events, view } from '@forge/bridge';
+import { timesheetSheet, worklogSheet } from './sheets';
+import { xlsx } from './xlsx';
 
 const wrap = document.getElementById('wrap');
 const DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
@@ -19,6 +21,20 @@ const dayInfo = (d) => {
   return { dom: dt.getUTCDate(), dow: DOW[dow], weekend: dow === 0 || dow === 6 };
 };
 const collapsed = new Set();
+const $ = (id) => document.getElementById(id);
+let current = null;
+const say = (text, err = false) => { $('msg').textContent = text; $('msg').className = `msg${err ? ' err' : ''}`; };
+
+/** Zapis pliku w przegladarce (Blob + <a download>). */
+function save(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const period = (d) => (d.from.slice(0, 7) === d.to.slice(0, 7) ? d.from.slice(0, 7) : `${d.from.slice(0, 7)}_${d.to.slice(0, 7)}`);
 
 function cells(tr, days, values, today, label) {
   for (const d of days) {
@@ -70,7 +86,30 @@ function render(data) {
 
 async function main() {
   try { await view.theme.enable(); } catch (e) { /* jasne wartosci zapasowe w CSS */ }
-  await events.on('work-attributes-grid:data', (payload) => { if (payload?.days) render(payload); });
+  $('dl-grid').addEventListener('click', () => {
+    if (!current) return;
+    save(xlsx([timesheetSheet(current)]), `timesheet-${period(current)}.xlsx`);
+    say('');
+  });
+  $('dl-rows').addEventListener('click', () => {
+    if (!current) return;
+    $('dl-rows').disabled = true;
+    say('Collecting worklogs...');
+    events.emit('work-attributes-grid:export', { from: current.from, to: current.to });
+  });
+  await events.on('work-attributes-grid:rows', (r) => {
+    $('dl-rows').disabled = !current;
+    if (!r || r.error) { say(r?.error || 'Could not collect worklogs', true); return; }
+    const sheet = worklogSheet(r.rows || [], r.fields || [], current?.selected);
+    save(xlsx([sheet, timesheetSheet(current)]), `worklogs-${period(current)}.xlsx`);
+    say(`${sheet.rows.length - 1} worklogs`);
+  });
+  await events.on('work-attributes-grid:data', (payload) => {
+    if (!payload?.days) return;
+    current = payload;
+    $('dl-grid').disabled = $('dl-rows').disabled = false;
+    render(payload);
+  });
   await events.emit('work-attributes-grid:ready', {});
 }
 

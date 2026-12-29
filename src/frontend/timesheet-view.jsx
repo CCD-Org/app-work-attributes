@@ -21,8 +21,13 @@ const useGridFrame = (payload) => {
     if (!payload) return undefined;
     const send = () => events.emit('work-attributes-grid:data', payload);
     const sub = events.on('work-attributes-grid:ready', send);
+    // "Download worklogs" w Frame: worklogi okresu (jak eksport) -> z powrotem do Frame, ktory filtruje osoby i zapisuje plik
+    const ex = events.on('work-attributes-grid:export', async ({ from, to } = {}) => {
+      const r = await invoke('exportWorklogs', { from, to }).catch((e) => ({ error: String(e?.message || e) }));
+      events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields });
+    });
     send();
-    return () => { sub.then((s) => s.unsubscribe()); };
+    return () => { sub.then((s) => s.unsubscribe()); ex.then((s) => s.unsubscribe()); };
   }, [payload]);
 };
 
@@ -61,7 +66,10 @@ export const Timesheet = () => {
       for (const [d, s] of Object.entries(p.days)) dayTotals[d] = (dayTotals[d] || 0) + s;
       total += p.total;
     }
-    return { days: data.days, people: list, dayTotals, total, today: new Date().toISOString().slice(0, 10) };
+    return {
+      from: data.from, to: data.to, days: data.days, people: list, dayTotals, total, today: new Date().toISOString().slice(0, 10),
+      selected: [...pick],
+    };
   }, [data, people]);
   useGridFrame(shown);
 
