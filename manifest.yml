@@ -25,7 +25,8 @@ modules:
         function: resolver
       render: native
       displayConditions:
-        timeTrackingProviderEnabled: work-attributes-time-tracking
+        timeTrackingProviderEnabled:
+          key: work-attributes-time-tracking
   jira:issuePanel:
     - key: work-attributes-panel
       title: Work log categories
