@@ -33,9 +33,17 @@ modules:
         function: resolver
       render: native
       layout: basic
+  consumer:
+    # usuwanie pola razem z historia (FRG-14): czyszczenie wartosci pola ze wszystkich worklogow w tle
+    - key: delete-field-history-consumer
+      queue: delete-field-history
+      function: cleanup
   function:
     - key: resolver
       handler: index.handler
+    - key: cleanup
+      handler: index.cleanup
+      timeoutSeconds: 900
 resources:
   - key: log-work
     path: src/frontend/log-work.jsx

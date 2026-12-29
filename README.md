@@ -24,6 +24,11 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
   (`applySeed`, znacznik `seeds` w konfiguracji), dotychczasowe pola wylaczone; potem zmiany tylko w UI. Reguly (wymagane) wg srodowiska:
   production (hobly.atlassian.net) - Klient/Branza `project in (V2, SDV, CRSN)`, Produkt `project = SDV`; development/staging (POC) -
   `project in (CCD, CCD2, DEMO)` / `project = CCD2`
+- **Usuwanie pola z historia (FRG-14)**: przycisk **Delete field...** -> okno z ostrzezeniem (nieodwracalne; wartosci znikaja ze
+  wszystkich worklogow i z eksportu, takze wstecz; alternatywa = Deactivate field) i potwierdzeniem wpisaniem nazwy pola. Pole znika
+  z konfiguracji od razu (`deletedFields` - nie wraca ze starego szkicu, id nie jest uzywane ponownie); wartosci usuwa w tle konsument
+  kolejki `delete-field-history` (asApp, wszystkie worklogi instancji przez `/worklog/updated`, kontynuacja co ~10 min); postep w sekcji
+  **Deleted fields** strony administracyjnej
 - wartosci = wlasciwosc worklogu `work-attributes` (`{ <pole>: {id, label} }`), zapisywana w tym samym wywolaniu co worklog;
   worklogi z v1 (`work-attribute`) sa czytane jako pole `attribute` (konfiguracja v1 migrowana automatycznie)
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,

@@ -84,15 +84,17 @@ function validateRules(field, options) {
 /** Konfiguracja od administratora -> { config } albo { error }. JQL regul sprawdza resolver (API Jira). */
 export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
   const previous = migrate(previousRaw);
+  const deleted = previous.deletedFields || [];
   const fields = [];
   const seen = new Set();
-  for (const f of input?.fields || []) {
+  // pole usuniete (deleteField) nie wraca z nieaktualnego szkicu w przegladarce
+  for (const f of (input?.fields || []).filter((x) => !x.id || !deleted.includes(x.id))) {
     const label = String(f.label || '').trim();
     if (!label) return { error: 'Field name cannot be empty' };
     if (label.length > 40) return { error: `Field name too long (max 40): ${label}` };
     if (seen.has(label.toLowerCase())) return { error: `Duplicate field: ${label}` };
     seen.add(label.toLowerCase());
-    const id = f.id || slugId(label, [...fields.map((x) => x.id), ...previous.fields.map((x) => x.id)]);
+    const id = f.id || slugId(label, [...fields.map((x) => x.id), ...previous.fields.map((x) => x.id), ...deleted]);
     const o = validateOptions({ ...f, label }, previous.fields.find((x) => x.id === id));
     if (o.error) return o;
     const r = validateRules({ ...f, label }, o.options);
@@ -106,7 +108,8 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
   if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
   // seeds: znacznik jednorazowych migracji danych (applySeed) - przechodzi przez zapis, zeby seed nie wrocil
   const seeds = previous.seeds?.length ? { seeds: previous.seeds } : {};
-  return { config: { version: 3, fields, productField, ...seeds } };
+  const gone = deleted.length ? { deletedFields: deleted } : {};
+  return { config: { version: 3, fields, productField, ...seeds, ...gone } };
 }
 
 /** Jednorazowe wgranie pol (np. slownikow) do konfiguracji: pola seeda zastepuja biezace o tym samym id, pozostale pola
@@ -326,4 +329,31 @@ export function totals(rows, fieldId) {
     out[k] = (out[k] || 0) + r.seconds;
   }
   return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([label, seconds]) => ({ label, seconds }));
+}
+
+// --- usuwanie pola razem z historia (FRG-14)
+
+/** Konfiguracja bez pola; id trafia do deletedFields (nie wraca z UI, nie jest uzyte ponownie dla nowego pola,
+ * bo zadanie w tle czysci worklogi po tym id). */
+export function removeField(cfg, fieldId) {
+  return {
+    ...cfg,
+    fields: cfg.fields.filter((f) => f.id !== fieldId),
+    deletedFields: [...new Set([...(cfg.deletedFields || []), fieldId])],
+  };
+}
+
+/** Wlasciwosci worklogu -> operacje usuwajace wartosc pola: [{ key, action: 'put', value } | { key, action: 'delete' }].
+ * Ostatnie pole we wlasciwosci -> usuniecie calej wlasciwosci; pole v1 (LEGACY_FIELD) -> takze wlasciwosc LEGACY_KEY. */
+export function stripOps(properties, fieldId) {
+  const props = properties || [];
+  const ops = [];
+  const cur = props.find((p) => p.key === PROPERTY_KEY)?.value;
+  if (cur && Object.prototype.hasOwnProperty.call(cur, fieldId)) {
+    const rest = { ...cur };
+    delete rest[fieldId];
+    ops.push(Object.keys(rest).length ? { key: PROPERTY_KEY, action: 'put', value: rest } : { key: PROPERTY_KEY, action: 'delete' });
+  }
+  if (fieldId === LEGACY_FIELD && props.some((p) => p.key === LEGACY_KEY)) ops.push({ key: LEGACY_KEY, action: 'delete' });
+  return ops;
 }

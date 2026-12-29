@@ -225,3 +225,29 @@ test('seed rules: production targets the destination site projects, other enviro
   assert.deepEqual(jql('STAGING'), ['project in (CCD, CCD2, DEMO)', 'project = CCD2']);
   assert.deepEqual(jql(undefined), jql('DEVELOPMENT'));
 });
+
+test('delete field: gone from config, never comes back from a stale draft, id not reused', async () => {
+  const { removeField } = await import('../src/lib/attributes.js');
+  const cfg = removeField(CFG, 'branza');
+  assert.deepEqual(cfg.fields.map((f) => f.id), ['firma']);
+  assert.deepEqual(cfg.deletedFields, ['branza']);
+  // szkic sprzed usuniecia (pole z id) - pomijane, nie wraca jako wylaczone
+  const stale = validateConfig(CFG, cfg);
+  assert.equal(stale.error, undefined);
+  assert.deepEqual(stale.config.fields.map((f) => f.id), ['firma']);
+  assert.deepEqual(stale.config.deletedFields, ['branza']);
+  // nowe pole o tej samej nazwie dostaje nowe id (czyszczenie w tle dziala po starym id)
+  const again = validateConfig({ ...cfg, fields: [...cfg.fields, { label: 'Branża', options: [{ label: 'banki' }], rules: [] }] }, cfg);
+  assert.deepEqual(again.config.fields.map((f) => f.id), ['firma', 'branza-2']);
+  assert.deepEqual(removeField(cfg, 'branza').deletedFields, ['branza']);
+});
+
+test('delete field: worklog property operations', async () => {
+  const { stripOps } = await import('../src/lib/attributes.js');
+  const two = [{ key: PROPERTY_KEY, value: { firma: { id: 'enea', label: 'Enea' }, branza: { id: 'banki', label: 'banki' } } }];
+  assert.deepEqual(stripOps(two, 'branza'), [{ key: PROPERTY_KEY, action: 'put', value: { firma: { id: 'enea', label: 'Enea' } } }]);
+  assert.deepEqual(stripOps([{ key: PROPERTY_KEY, value: { branza: { id: 'banki' } } }], 'branza'), [{ key: PROPERTY_KEY, action: 'delete' }]);
+  assert.deepEqual(stripOps(two, 'other'), []);
+  assert.deepEqual(stripOps(undefined, 'branza'), []);
+  assert.deepEqual(stripOps([{ key: LEGACY_KEY, value: { id: 'x' } }], 'attribute'), [{ key: LEGACY_KEY, action: 'delete' }]);
+});
