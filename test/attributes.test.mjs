@@ -187,7 +187,7 @@ test('bulk export helpers: search starts 31 days before the range; batches of 10
 
 test('seed: dictionaries replace current fields once, old fields and options are deactivated', async () => {
   const { applySeed } = await import('../src/lib/attributes.js');
-  const { seedFields, SEED_ID, KLIENT_BRANZA, PRODUKT } = await import('../src/lib/dictionary.js');
+  const { seedFields, SEED_ID, KLIENT_BRANZA } = await import('../src/lib/dictionary.js');
   const SEED_FIELDS = seedFields('DEVELOPMENT');
   const old = { ...CFG, fields: [...CFG.fields, { id: 'produkt', label: 'Produkt', active: true,
     options: [{ id: 'stary', label: 'Stary', active: true }], rules: [] }] };
@@ -203,26 +203,26 @@ test('seed: dictionaries replace current fields once, old fields and options are
   assert.equal(by['klient-branza'].options.length, KLIENT_BRANZA.length);
   assert.deepEqual(by['klient-branza'].options[0], { id: '7r', label: '7R', active: true });
   assert.deepEqual(by['klient-branza'].options.map((o) => o.label), KLIENT_BRANZA);
-  assert.deepEqual(by.produkt.options.filter((o) => o.active).map((o) => o.label), PRODUKT);
-  assert.deepEqual(by.produkt.options.find((o) => o.id === 'stary'), { id: 'stary', label: 'Stary', active: false });
-  assert.deepEqual(by.produkt.rules, [{ id: 'produkt-r1', jql: 'project = CCD2', state: 'required' }]);
+  assert.equal(by.produkt.active, false);   // pole spoza seeda - wylaczone, opcje zostaja
+  assert.deepEqual(by.produkt.options, [{ id: 'stary', label: 'Stary', active: true }]);
+  assert.deepEqual(by['klient-branza'].rules, [{ id: 'klient-branza-r1', jql: 'project in (CCD, CCD2, DEMO)', state: 'required' }]);
   // drugi raz i po zapisie z UI (validateConfig zachowuje znacznik) - bez zmian
   assert.equal(applySeed(r.config, SEED_ID, SEED_FIELDS).changed, false);
-  const saved = validateConfig({ ...r.config, fields: r.config.fields.map((f) => ({ ...f, active: f.id !== 'produkt' })) }, r.config);
+  const saved = validateConfig({ ...r.config, fields: r.config.fields.map((f) => ({ ...f, active: f.id !== 'klient-branza' })) }, r.config);
   assert.deepEqual(saved.config.seeds, [SEED_ID]);
   const again = applySeed(saved.config, SEED_ID, SEED_FIELDS);
   assert.equal(again.changed, false);
-  assert.equal(again.config.fields.find((f) => f.id === 'produkt').active, false);
+  assert.equal(again.config.fields.find((f) => f.id === 'klient-branza').active, false);
   // nowe srodowisko bez konfiguracji
   const fresh = applySeed(null, SEED_ID, SEED_FIELDS);
-  assert.deepEqual(fresh.config.fields.map((f) => [f.id, f.active]), [['klient-branza', true], ['produkt', true]]);
+  assert.deepEqual(fresh.config.fields.map((f) => [f.id, f.active]), [['klient-branza', true]]);
 });
 
 test('seed rules: production targets the destination site projects, other environments the POC ones', async () => {
   const { seedFields } = await import('../src/lib/dictionary.js');
   const jql = (env) => seedFields(env).map((f) => f.rules[0].jql);
-  assert.deepEqual(jql('PRODUCTION'), ['project in (V2, SDV, CRSN)', 'project = SDV']);
-  assert.deepEqual(jql('STAGING'), ['project in (CCD, CCD2, DEMO)', 'project = CCD2']);
+  assert.deepEqual(jql('PRODUCTION'), ['project in (V2, SDV, CRSN)']);
+  assert.deepEqual(jql('STAGING'), ['project in (CCD, CCD2, DEMO)']);
   assert.deepEqual(jql(undefined), jql('DEVELOPMENT'));
 });
 

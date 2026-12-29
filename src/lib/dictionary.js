@@ -83,12 +83,10 @@ export const KLIENT_BRANZA = [
   "Branża: Nieruchomości i Budownictwo",
 ];
 
-export const PRODUKT = ["VC", "V1", "VOF"];
-
 // Reguly wg srodowiska Forge: production = instancja docelowa (hobly), pozostale = instancja POC.
 export const SEED_RULES = {
-  PRODUCTION: { 'klient-branza': 'project in (V2, SDV, CRSN)', produkt: 'project = SDV' },
-  default: { 'klient-branza': 'project in (CCD, CCD2, DEMO)', produkt: 'project = CCD2' },
+  PRODUCTION: { 'klient-branza': 'project in (V2, SDV, CRSN)' },
+  default: { 'klient-branza': 'project in (CCD, CCD2, DEMO)' },
 };
 
 export function seedFields(environmentType) {
@@ -96,7 +94,6 @@ export function seedFields(environmentType) {
   return [
     { id: 'klient-branza', label: 'Klient/Branża', active: true, options: KLIENT_BRANZA.map((label) => ({ label, active: true })),
       rules: [{ id: 'klient-branza-r1', jql: jql['klient-branza'], state: 'required' }] },
-    { id: 'produkt', label: 'Produkt', active: true, options: PRODUKT.map((label) => ({ label, active: true })),
-      rules: [{ id: 'produkt-r1', jql: jql.produkt, state: 'required' }] },
+    // pole Produkt (VC, V1, VOF) wycofane - tam, gdzie juz wgrane (development), usuwa sie je przyciskiem Delete field
   ];
 }
