@@ -280,3 +280,12 @@ test('export for Excel: tab-separated, one worklog per line, no tabs/newlines in
   assert.ok(lines[1].endsWith('\tline1 line2'));
   assert.ok(lines[1].includes('\t1.50\t5400\t'));
 });
+
+test('seed rules per site: each production site gets its own projects, unknown site falls back to the environment', async () => {
+  const { seedFields } = await import('../src/lib/dictionary.js');
+  const jql = (env, site) => seedFields(env, site)[0].rules[0].jql;
+  assert.equal(jql('PRODUCTION', 'https://vercly-support.atlassian.net'), 'project = VCS');
+  assert.equal(jql('PRODUCTION', 'https://hobly.atlassian.net/'), 'project in (V2, SDV, CRSN)');
+  assert.equal(jql('PRODUCTION', 'https://other.atlassian.net'), 'project in (V2, SDV, CRSN)');
+  assert.equal(jql('DEVELOPMENT', undefined), 'project in (CCD, CCD2, DEMO)');
+});

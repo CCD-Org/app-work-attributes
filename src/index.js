@@ -16,11 +16,11 @@ const deleteQueue = new Queue({ key: 'delete-field-history' });
 
 const resolver = new Resolver();
 
-/** context.environmentType (DEVELOPMENT / STAGING / PRODUCTION) wybiera reguly seeda (instancja POC vs docelowa). */
+/** Reguly seeda: strona (context.siteUrl, produkcja na kilku stronach) albo context.environmentType (POC vs docelowa). */
 async function loadConfig(context) {
   const raw = await kvs.get(CONFIG_KEY);
   // slowniki Klient/Branza i Produkt (FRG-13): raz w kazdym srodowisku, potem konfiguracja tylko z UI
-  const r = applySeed(raw, SEED_ID, seedFields(context?.environmentType));
+  const r = applySeed(raw, SEED_ID, seedFields(context?.environmentType, context?.siteUrl));
   if (r.error) {
     console.error(`work attributes seed ${SEED_ID}: ${r.error}`);
     return migrate(raw);

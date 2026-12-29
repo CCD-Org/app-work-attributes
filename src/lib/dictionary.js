@@ -89,8 +89,16 @@ export const SEED_RULES = {
   default: { 'klient-branza': 'project in (CCD, CCD2, DEMO)' },
 };
 
-export function seedFields(environmentType) {
-  const jql = SEED_RULES[environmentType] || SEED_RULES.default;
+/** Strony produkcyjne z innymi projektami (FRG-21: produkcja na kilku stronach) - maja pierwszenstwo przed srodowiskiem. */
+export const SEED_RULES_BY_SITE = {
+  'hobly.atlassian.net': { 'klient-branza': 'project in (V2, SDV, CRSN)' },
+  'vercly-support.atlassian.net': { 'klient-branza': 'project = VCS' },
+};
+
+export const siteHost = (siteUrl) => String(siteUrl || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+
+export function seedFields(environmentType, siteUrl = '') {
+  const jql = SEED_RULES_BY_SITE[siteHost(siteUrl)] || SEED_RULES[environmentType] || SEED_RULES.default;
   return [
     { id: 'klient-branza', label: 'Klient/Branża', active: true, options: KLIENT_BRANZA.map((label) => ({ label, active: true })),
       rules: [{ id: 'klient-branza-r1', jql: jql['klient-branza'], state: 'required' }] },
