@@ -1,14 +1,18 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+import { Queue } from '@forge/events';
 import {
   ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
-  migrate, pickValues, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
+  migrate, pickValues, removeField, stripOps, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
+const JOB_PREFIX = 'delete-job:';   // stan zadania czyszczenia historii usunietego pola
+const CLEANUP_BUDGET_MS = 600000;   // konsument kolejki ma timeoutSeconds 900 - po tym czasie kontynuacja w nowym zdarzeniu
+const deleteQueue = new Queue({ key: 'delete-field-history' });
 
 const resolver = new Resolver();
 
@@ -25,8 +29,8 @@ async function loadConfig(context) {
   return r.config;
 }
 
-async function jira(method, path, body) {
-  const res = await api.asUser().requestJira(path, {
+async function jira(method, path, body, asApp = false) {
+  const res = await (asApp ? api.asApp() : api.asUser()).requestJira(path, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -83,7 +87,35 @@ const safe = (fn) => async (req) => {
 };
 
 // --- konfiguracja (strona administracyjna)
-resolver.define('getConfig', safe(async ({ context }) => ({ config: await loadConfig(context), admin: await isAdmin() })));
+async function deleteJobs(cfg) {
+  const ids = cfg.deletedFields || [];
+  return (await Promise.all(ids.map((id) => kvs.get(`${JOB_PREFIX}${id}`)))).filter(Boolean)
+    .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+}
+
+resolver.define('getConfig', safe(async ({ context }) => {
+  const config = await loadConfig(context);
+  return { config, admin: await isAdmin(), jobs: await deleteJobs(config) };
+}));
+
+resolver.define('getDeleteJobs', safe(async ({ context }) => ({ jobs: await deleteJobs(await loadConfig(context)) })));
+
+// trwale usuniecie pola: od razu z konfiguracji (formularz, panel, eksport), wartosci z worklogow - zadanie w tle
+resolver.define('deleteField', safe(async ({ payload, context }) => {
+  if (!(await isAdmin())) return { error: 'Only Jira administrators can delete fields' };
+  const cfg = await loadConfig(context);
+  const field = cfg.fields.find((f) => f.id === payload?.fieldId);
+  if (!field) return { error: 'This field no longer exists - reload the page' };
+  if (String(payload?.confirm || '').trim() !== field.label) return { error: `Type the field name "${field.label}" exactly to confirm` };
+  const config = removeField(cfg, field.id);
+  await kvs.set(`${JOB_PREFIX}${field.id}`, {
+    fieldId: field.id, label: field.label, status: 'running', scanned: 0, cleaned: 0, failed: 0,
+    startedAt: new Date().toISOString(), by: context.accountId || '',
+  });
+  await kvs.set(CONFIG_KEY, config);
+  await deleteQueue.push({ body: { fieldId: field.id, since: 0 } });
+  return { config, jobs: await deleteJobs(config) };
+}));
 
 resolver.define('getJiraFields', safe(async () => {
   const r = await jira('GET', route`/rest/api/3/field`);
@@ -234,3 +266,52 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
 }));
 
 export const handler = resolver.getDefinitions();
+
+/** Konsument kolejki delete-field-history: wszystkie worklogi instancji (/worklog/updated od poczatku, strony po 1000)
+ * -> usuniecie wartosci pola z wlasciwosci. Jako aplikacja (asApp) - administrator nie musi miec prawa edycji cudzych
+ * worklogow. Po CLEANUP_BUDGET_MS kontynuacja w nowym zdarzeniu (kursor "since"). */
+export async function cleanup(event) {
+  const { fieldId, since = 0 } = event?.body || {};
+  const key = `${JOB_PREFIX}${fieldId}`;
+  const job = await kvs.get(key);
+  if (!job || job.status !== 'running') return;
+  const t0 = Date.now();
+  let cursor = since;
+  try {
+    for (;;) {
+      const page = await jira('GET', route`/rest/api/3/worklog/updated?since=${cursor}`, undefined, true);
+      const ids = (page.values || []).map((v) => v.worklogId);
+      if (ids.length) {
+        const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids }, true);
+        for (const w of list || []) {
+          const ops = stripOps(w.properties, fieldId);
+          if (!ops.length) continue;
+          try {
+            for (const op of ops) {
+              const path = route`/rest/api/3/issue/${w.issueId}/worklog/${w.id}/properties/${op.key}`;
+              await jira(op.action === 'put' ? 'PUT' : 'DELETE', path, op.action === 'put' ? op.value : undefined, true);
+            }
+            job.cleaned += 1;
+          } catch (e) {
+            job.failed += 1;
+            job.lastError = String(e?.message || e).slice(0, 300);
+          }
+        }
+        job.scanned += ids.length;
+      }
+      if (page.lastPage || !ids.length) break;
+      cursor = page.until;
+      if (Date.now() - t0 > CLEANUP_BUDGET_MS) {
+        await kvs.set(key, job);
+        await deleteQueue.push({ body: { fieldId, since: cursor } });
+        return;
+      }
+    }
+    job.status = 'done';
+  } catch (e) {
+    job.status = 'failed';
+    job.lastError = String(e?.message || e).slice(0, 300);
+  }
+  job.finishedAt = new Date().toISOString();
+  await kvs.set(key, job);
+}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Box, Button, ButtonGroup, DynamicTable, Heading, Inline, Label, Lozenge, SectionMessage, Select, Spinner, Stack, Text,
-  TextArea, Textfield, xcss,
+  Box, Button, ButtonGroup, DynamicTable, Heading, Inline, Label, Lozenge, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle,
+  ModalTransition, SectionMessage, Select, Spinner, Stack, Text, TextArea, Textfield, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -69,7 +69,59 @@ const Rules = ({ field, admin, onChange, idPrefix }) => {
   );
 };
 
-const FieldCard = ({ field, admin, onChange }) => (
+// Trwale usuniecie pola (FRG-14): ostrzezenie + potwierdzenie wpisaniem nazwy; alternatywa = Deactivate field.
+const DeleteFieldModal = ({ field, usedOptions, onClose, onDelete, busy }) => {
+  const [typed, setTyped] = useState('');
+  return (
+    <Modal onClose={onClose}>
+      <ModalHeader><ModalTitle appearance="danger">{`Delete field "${field.label}" and its history?`}</ModalTitle></ModalHeader>
+      <ModalBody>
+        <Stack space="space.200">
+          <SectionMessage appearance="error" title="This cannot be undone">
+            <Stack space="space.100">
+              <Text>{`Deleting removes the field, its ${field.options.length} options (${usedOptions} active) and its JQL rules, and erases its values from every worklog on this Jira site - for everyone, including past months.`}</Text>
+              <Text>Worklog exports will no longer have this column, also for dates before today. The worklogs themselves (time, date, comment) and the other fields stay.</Text>
+              <Text>To stop using the field but keep its history, close this and use Deactivate field instead.</Text>
+            </Stack>
+          </SectionMessage>
+          <Stack space="space.050">
+            <Label labelFor="confirm-delete">{`Type the field name (${field.label}) to confirm`}</Label>
+            <Textfield id="confirm-delete" value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </Stack>
+        </Stack>
+      </ModalBody>
+      <ModalFooter>
+        <Button appearance="subtle" onClick={onClose}>Cancel</Button>
+        <Button appearance="danger" isDisabled={typed.trim() !== field.label || busy} onClick={() => onDelete(typed.trim())}>Delete field and history</Button>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+const JOB_STATUS = { running: ['inprogress', 'Removing values'], done: ['success', 'Done'], failed: ['removed', 'Failed'] };
+
+const DeleteJobs = ({ jobs, onRefresh }) => (
+  <Stack space="space.100">
+    <Inline space="space.100" alignBlock="center">
+      <Heading as="h4">Deleted fields</Heading>
+      <Button spacing="compact" onClick={onRefresh}>Refresh</Button>
+    </Inline>
+    <DynamicTable
+      head={{ cells: ['Field', 'Status', 'Worklogs scanned', 'Values removed', 'Failed', 'Deleted on'].map((c, i) => ({ key: String(i), content: c })) }}
+      rows={jobs.map((j) => ({
+        key: j.fieldId,
+        cells: [
+          j.label,
+          <Lozenge appearance={(JOB_STATUS[j.status] || JOB_STATUS.failed)[0]}>{(JOB_STATUS[j.status] || JOB_STATUS.failed)[1]}</Lozenge>,
+          j.scanned, j.cleaned, j.failed ? `${j.failed}${j.lastError ? ` - ${j.lastError}` : ''}` : 0,
+          String(j.startedAt || '').slice(0, 16).replace('T', ' '),
+        ].map((content, i) => ({ key: String(i), content: typeof content === 'number' ? String(content) : content })),
+      }))}
+    />
+  </Stack>
+);
+
+const FieldCard = ({ field, admin, onChange, onDelete }) => (
   <Box padding="space.200" xcss={CARD}>
     <Stack space="space.200">
       <Inline space="space.100" alignBlock="center">
@@ -78,6 +130,7 @@ const FieldCard = ({ field, admin, onChange }) => (
           : <Heading as="h4">{field.label}</Heading>}
         <Lozenge appearance={field.active !== false ? 'success' : 'default'}>{field.active !== false ? 'Active field' : 'Inactive field'}</Lozenge>
         {admin && <Button spacing="compact" onClick={() => onChange({ ...field, active: field.active === false })}>{field.active !== false ? 'Deactivate field' : 'Activate field'}</Button>}
+        {admin && onDelete && <Button spacing="compact" appearance="subtle" onClick={onDelete}>Delete field...</Button>}
       </Inline>
       <Options field={field} admin={admin} onChange={onChange} />
       <Rules field={field} admin={admin} onChange={onChange} idPrefix={field.id} />
@@ -93,11 +146,13 @@ const App = () => {
   const [newField, setNewField] = useState(EMPTY_FIELD);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [jobs, setJobs] = useState([]);
+  const [deleting, setDeleting] = useState(null);   // pole w oknie potwierdzenia
 
   useEffect(() => {
     invoke('getConfig').then((r) => {
       if (r.error) return setMsg({ type: 'error', text: r.error });
-      setSaved(r.config); setDraft(r.config); setAdmin(r.admin);
+      setSaved(r.config); setDraft(r.config); setAdmin(r.admin); setJobs(r.jobs || []);
       if (r.admin) invoke('getJiraFields').then((f) => setJiraFields(f.fields || []));
       return null;
     });
@@ -110,6 +165,19 @@ const App = () => {
     if (r.error) return setMsg({ type: 'error', text: r.error });
     setSaved(r.config); setDraft(r.config); setMsg({ type: 'success', text: 'Saved' });
     if (done) done();
+    return null;
+  };
+
+  const refreshJobs = () => invoke('getDeleteJobs').then((r) => (r.error ? setMsg({ type: 'error', text: r.error }) : setJobs(r.jobs || [])));
+
+  const deleteField = async (field, confirm) => {
+    setBusy(true);
+    const r = await invoke('deleteField', { fieldId: field.id, confirm }).catch((e) => ({ error: String(e?.message || e) }));
+    setBusy(false);
+    setDeleting(null);
+    if (r.error) return setMsg({ type: 'error', text: r.error });
+    setSaved(r.config); setDraft(r.config); setJobs(r.jobs || []);
+    setMsg({ type: 'success', text: `Field ${field.label} deleted. Its values are being removed from worklogs in the background - see Deleted fields.` });
     return null;
   };
 
@@ -130,7 +198,18 @@ const App = () => {
       <Stack space="space.200">
         <Heading as="h3">Current fields</Heading>
         {!draft.fields.length && <Text>No fields yet - create the first one below.</Text>}
-        {draft.fields.map((f, i) => <FieldCard key={f.id} field={f} admin={admin} onChange={(x) => setField(i, x)} />)}
+        {draft.fields.map((f, i) => (
+          <FieldCard key={f.id} field={f} admin={admin} onChange={(x) => setField(i, x)}
+            onDelete={saved.fields.some((x) => x.id === f.id) ? () => (dirty
+              ? setMsg({ type: 'warning', text: 'Save or discard your changes before deleting a field.' })
+              : setDeleting(f)) : null} />
+        ))}
+        <ModalTransition>
+          {deleting && (
+            <DeleteFieldModal field={deleting} usedOptions={deleting.options.filter((o) => o.active !== false).length} busy={busy}
+              onClose={() => setDeleting(null)} onDelete={(confirm) => deleteField(deleting, confirm)} />
+          )}
+        </ModalTransition>
         <Stack space="space.100">
           <Heading as="h4">Product (export)</Heading>
           <Text>Field on the epic exported as Product (e.g. Vercly Core / Go / ONE).</Text>
@@ -138,6 +217,7 @@ const App = () => {
             value={productOptions.find((o) => o.value === draft.productField) || (draft.productField ? { label: draft.productField, value: draft.productField } : null)}
             onChange={(o) => setDraft({ ...draft, productField: o?.value || '' })} />
         </Stack>
+        {jobs.length > 0 && <DeleteJobs jobs={jobs} onRefresh={refreshJobs} />}
         {admin && (
           <ButtonGroup label="Save">
             <Button appearance="primary" isDisabled={!dirty || busy} onClick={() => save(draft)}>Save changes</Button>
