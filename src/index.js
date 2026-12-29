@@ -5,17 +5,18 @@ import {
   ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
   migrate, pickValues, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
-import { SEED_FIELDS, SEED_ID } from './lib/dictionary';
+import { SEED_ID, seedFields } from './lib/dictionary';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
 
 const resolver = new Resolver();
 
-async function loadConfig() {
+/** context.environmentType (DEVELOPMENT / STAGING / PRODUCTION) wybiera reguly seeda (instancja POC vs docelowa). */
+async function loadConfig(context) {
   const raw = await kvs.get(CONFIG_KEY);
   // slowniki Klient/Branza i Produkt (FRG-13): raz w kazdym srodowisku, potem konfiguracja tylko z UI
-  const r = applySeed(raw, SEED_ID, SEED_FIELDS);
+  const r = applySeed(raw, SEED_ID, seedFields(context?.environmentType));
   if (r.error) {
     console.error(`work attributes seed ${SEED_ID}: ${r.error}`);
     return migrate(raw);
@@ -82,7 +83,7 @@ const safe = (fn) => async (req) => {
 };
 
 // --- konfiguracja (strona administracyjna)
-resolver.define('getConfig', safe(async () => ({ config: await loadConfig(), admin: await isAdmin() })));
+resolver.define('getConfig', safe(async ({ context }) => ({ config: await loadConfig(context), admin: await isAdmin() })));
 
 resolver.define('getJiraFields', safe(async () => {
   const r = await jira('GET', route`/rest/api/3/field`);
@@ -111,12 +112,12 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
 
 // --- Log work (akcja zgloszenia)
 resolver.define('getLogForm', safe(async ({ context }) => {
-  const { fields } = await issueFields(await loadConfig(), context);
+  const { fields } = await issueFields(await loadConfig(context), context);
   return { fields };
 }));
 
 resolver.define('logWork', safe(async ({ payload, context }) => {
-  const { issue, fields } = await issueFields(await loadConfig(), context);
+  const { issue, fields } = await issueFields(await loadConfig(context), context);
   const r = worklogRequest(payload || {}, fields, await timeTracking());
   if (r.error) return r;
   const w = await jira('POST', route`/rest/api/3/issue/${issue.key}/worklog`, r.body);
@@ -125,7 +126,7 @@ resolver.define('logWork', safe(async ({ payload, context }) => {
 
 // --- panel zgloszenia: worklogi z wartosciami pol, uzupelnienie brakujacych
 resolver.define('getIssueWorklogs', safe(async ({ context }) => {
-  const cfg = await loadConfig();
+  const cfg = await loadConfig(context);
   const { issue, fields } = await issueFields(cfg, context);
   const r = await jira('GET', route`/rest/api/3/issue/${issue.key}/worklog?expand=properties&maxResults=5000`);
   const worklogs = (r.worklogs || []).map((w) => ({
@@ -140,7 +141,7 @@ resolver.define('getIssueWorklogs', safe(async ({ context }) => {
 }));
 
 resolver.define('setValue', safe(async ({ payload, context }) => {
-  const { issue, fields } = await issueFields(await loadConfig(), context);
+  const { issue, fields } = await issueFields(await loadConfig(context), context);
   const field = fields.find((f) => f.id === payload?.fieldId);
   if (!field) return { error: 'This field does not apply to this issue' };
   const v = pickValues({ [field.id]: payload.valueId }, [{ ...field, state: 'required' }]);
@@ -198,14 +199,14 @@ async function issuesById(ids, cfg, over) {
   }));
 }
 
-resolver.define('exportWorklogs', safe(async ({ payload }) => {
+resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   const t0 = Date.now();
   const over = () => Date.now() - t0 > TIME_BUDGET_MS;
   const { from, to, project, fieldId, valueId } = payload || {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
     return { error: 'Choose a valid date range' };
   }
-  const cfg = await loadConfig();
+  const cfg = await loadConfig(context);
   // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
   const ids = [];
   let since = sinceMs(from);
