@@ -1,9 +1,9 @@
-// Buduje aplikacje statyczne w Frame: static/copy (przyciski kopiowania eksportu, FRG-19) i static/grid (Timesheet, FRG-22).
+// Buduje aplikacje statyczne w Frame: static/grid (Timesheet, FRG-22).
 // Kazda: bundle @forge/bridge + main.js (esbuild), kopia HTML i CSS do static/<nazwa>/build.
 import { build } from 'esbuild';
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 
-for (const name of ['copy', 'grid']) {
+for (const name of ['grid']) {
   const src = `static/${name}/src`;
   const out = `static/${name}/build`;
   rmSync(out, { recursive: true, force: true });
