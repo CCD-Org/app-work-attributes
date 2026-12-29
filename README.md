@@ -10,7 +10,7 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 | `jira:issueAction` | zgloszenie - More actions (...) | **Log work (with category)**: czas, data/godzina, pola wg regul (wymagane / opcjonalne), opis; obok natywnego Log work |
 | `jira:issuePanel` | zgloszenie | **Work log categories**: worklogi z wartosciami pol; uzupelnienie brakujacych (np. po natywnym Log work) |
 | `jira:adminPage` | Ustawienia - Apps | **Work attributes**: biezace pola (opcje + reguly JQL kazdego pola), pole "produkt" na epiku; osobna sekcja **Add a new field** - zapis tylko administratorzy Jira |
-| `jira:globalPage` | Apps | **Worklog export**: zakres dat, projekt, filtr pola/wartosci -> CSV (do skopiowania) i tabela, sumy |
+| `jira:globalPage` | Apps | **Timesheet**: siatka osoby x projekty i dni, filtr osob, pobieranie .xlsx (siatka, worklogi) |
 
 - **Tylko Log work (with category) (FRG-15)**: modul `jira:timeTrackingProvider` (Preview). Po wybraniu aplikacji w Ustawienia - System -
   Time tracking (cala instancja) Jira ukrywa natywny przycisk Log work i zakladke Work log, a pole Time tracking przyjmuje tylko
@@ -40,15 +40,12 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,
   <kolumna na kazde pole>, Hours, Seconds, Started, Comment`. Epik = rodzic na poziomie epika (dla podzadan - rodzic rodzica),
   produkt = pole wybrane w konfiguracji, czytane z epika
-- **Timesheet (FRG-22)**: strona Apps > Worklogs, zakladka Timesheet (domyslna; obok Export) - wiersz osoby (suma) z wierszami projektow, kolumny = dni (weekendy
+- **Timesheet (FRG-22)**: strona Apps > Timesheet - wiersz osoby (suma) z wierszami projektow, kolumny = dni (weekendy
   wyszarzone, dzisiaj zaznaczone), suma wiersza i dnia; domyslnie biezacy miesiac, 1-3 miesiace (`MAX_MONTHS`), filtr osob;
   przyciski **Download timesheet / worklogs (.xlsx)** zapisuja plik w przegladarce (Frame: Blob + `<a download>`, wlasny zapis xlsx `static/grid/src/xlsx.js` bez bibliotek); dane jak eksport (`collectWorklogs`, uprawnienia uzytkownika), agregacja `src/lib/timesheet.js`; siatka w `Frame` (`static/grid`)
-- **kopiowanie eksportu (FRG-19)**: przyciski **Copy for Excel** (tabulatory - Ctrl+V rozklada na komorki) i **Copy CSV**; UI Kit nie
-  ma dostepu do schowka, wiec przyciski sa w `Frame` (statyczna aplikacja `static/copy`, budowana przez `npm run build` / `prepare`,
-  dane przez `events` z `@forge/bridge`); zapas: `execCommand('copy')`, a gdy przegladarka zablokuje - komunikat (zaznacz CSV i Ctrl+C)
+- zakladka Export (CSV, kopiowanie do schowka - FRG-19) usunieta w FRG-23 - zastapiona pobieraniem .xlsx w Timesheet
 - eksport zbiorczy, bez limitu zgloszen: `/worklog/updated` (od daty "od" minus 31 dni zapasu) -> `/worklog/list` (1000 naraz)
-  -> zgloszenia/epiki (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres";
-  CSV z ochrona przed formulami (Excel)
+  -> zgloszenia/epiki (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres"
 - wszystkie wywolania Jira w imieniu uzytkownika (`asUser`) - obowiazuja uprawnienia Jira
 - srodowiska: TEST -> Forge `development`, UAT -> `staging` (cicd-proofofconcept), PROD -> `production` na **hobly.atlassian.net**
   (zmienna `FORGE_SITE` srodowiska GitHub `prod` tego repo); testy logiki: `npm test`

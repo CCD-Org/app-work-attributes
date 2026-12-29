@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LEGACY_KEY, PROPERTY_KEY, allRules, chunks, csvCell, csvColumns, epicOf, exportRows, fieldStates, fieldText, formatDuration, migrate,
-  parseDuration, pickValues, sinceMs, slugId, startedAt, toCsv, totals, validateConfig, valuesOf, worklogRequest,
+  LEGACY_KEY, PROPERTY_KEY, allRules, chunks, epicOf, exportRows, fieldStates, fieldText, formatDuration, migrate,
+  parseDuration, pickValues, sinceMs, slugId, startedAt, validateConfig, valuesOf, worklogRequest,
 } from '../src/lib/attributes.js';
 
 const CFG = {
@@ -148,7 +148,7 @@ test('product field text from select, multi-select, text and empty', () => {
   assert.equal(fieldText(null), '');
 });
 
-test('export rows and CSV: controlling columns, one column per field, filters, totals', () => {
+test('export rows: controlling columns, one row per worklog, filters', () => {
   const issues = {
     10001: { key: 'VS-4', summary: 'OPIEKA - obecni klienci', project: 'VS', epic: '', epicSummary: '', product: '' },
     10002: { key: 'TECH-7', summary: 'Integracja SSO', project: 'TECH', epic: 'TECH-1', epicSummary: 'Logowanie', product: 'Vercly Core' },
@@ -170,13 +170,6 @@ test('export rows and CSV: controlling columns, one column per field, filters, t
   assert.deepEqual(exportRows(logs, issues, CFG, { ...range, project: 'TECH' }).map((r) => r.issue), ['TECH-7']);
   assert.deepEqual(exportRows(logs, issues, CFG, { ...range, fieldId: 'firma', valueId: 'none' }).map((r) => r.issue), ['TECH-7']);
   assert.deepEqual(exportRows(logs, issues, CFG, { ...range, fieldId: 'firma', valueId: 'enea' }).length, 1);
-  assert.deepEqual(totals(rows, 'firma'), [{ label: '(none)', seconds: 7200 }, { label: 'Enea', seconds: 3600 }, { label: 'PKO BP', seconds: 1800 }]);
-  assert.deepEqual(csvColumns(CFG), ['Date', 'Account ID', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary',
-    'Product', 'Firma', 'Branża', 'Hours', 'Seconds', 'Started', 'Comment']);
-  const csv = toCsv(rows, CFG).split('\r\n');
-  assert.equal(csv[2], '2026-12-02,acc-3,Ann,TECH-7,Integracja SSO,TECH,TECH-1,Logowanie,Vercly Core,,,2.00,7200,2026-12-02T09:00:00.000+0100,');
-  assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
-  assert.equal(csvCell('a, "b"'), '"a, ""b"""');
 });
 
 test('bulk export helpers: search starts 31 days before the range; batches of 1000', () => {
@@ -265,20 +258,6 @@ test('log work availability rules', async () => {
   // usuniecie wszystkich regul -> znowu wszedzie, klucz znika z konfiguracji
   assert.equal(validateConfig({ ...r.config, logWorkRules: [] }, r.config).config.logWorkRules, undefined);
   assert.match(validateConfig({ ...CFG, logWorkRules: [{ jql: 'x'.repeat(2001) }] }, CFG).error, /Log work availability, rule 1/);
-});
-
-test('export for Excel: tab-separated, one worklog per line, no tabs/newlines inside cells, formula guard', async () => {
-  const { toTsv, tsvCell } = await import('../src/lib/attributes.js');
-  assert.equal(tsvCell('a\tb\r\nc'), 'a b c');
-  assert.equal(tsvCell('=SUM(A1)'), "'=SUM(A1)");
-  const rows = [{ date: '2026-12-01', accountId: 'a1', author: 'Ann', issue: 'VS-1', summary: 'x', project: 'VS', epic: '', epicSummary: '',
-    product: '', values: { firma: 'Enea' }, seconds: 5400, started: '2026-12-01T09:00', comment: 'line1\nline2' }];
-  const lines = toTsv(rows, CFG).trimEnd().split('\r\n');
-  assert.equal(lines.length, 2);
-  assert.equal(lines[0].split('\t').length, lines[1].split('\t').length);
-  assert.ok(lines[1].includes('\tEnea\t'));
-  assert.ok(lines[1].endsWith('\tline1 line2'));
-  assert.ok(lines[1].includes('\t1.50\t5400\t'));
 });
 
 test('seed rules per site: each production site gets its own projects, unknown site falls back to the environment', async () => {

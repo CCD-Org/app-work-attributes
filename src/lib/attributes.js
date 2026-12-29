@@ -266,47 +266,10 @@ export function epicOf(issue) {
   return { epic: null };
 }
 
-export function csvCell(v) {
-  const s = String(v ?? '');
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;   // ochrona przed formulami w Excelu
-  return /[",\n\r;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
 
 /** Pola w eksporcie: wszystkie skonfigurowane (takze wylaczone - historia). */
 export function exportFields(cfg) {
   return cfg.fields.map((f) => ({ id: f.id, label: f.active ? f.label : `${f.label} (inactive)` }));
-}
-
-export function csvColumns(cfg) {
-  return ['Date', 'Account ID', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary', 'Product',
-    ...exportFields(cfg).map((f) => f.label), 'Hours', 'Seconds', 'Started', 'Comment'];
-}
-
-function rowCells(r, fields) {
-  return [r.date, r.accountId, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary, r.product,
-    ...fields.map((f) => r.values[f.id] || ''), (r.seconds / 3600).toFixed(2), r.seconds, r.started, r.comment];
-}
-
-/** Komorka do wklejenia w Excel (tabulatory): bez tabulatorow i nowych linii, ochrona przed formulami jak w CSV. */
-export function tsvCell(v) {
-  const s = String(v ?? '').replace(/[\t\r\n]+/g, ' ');
-  return /^[=+\-@]/.test(s) ? `'${s}` : s;
-}
-
-/** Eksport do schowka "dla Excela": wklejenie (Ctrl+V) rozklada wartosci na komorki. */
-export function toTsv(rows, cfg) {
-  const fields = exportFields(cfg);
-  const lines = [csvColumns(cfg).map(tsvCell).join('\t'), ...rows.map((r) => rowCells(r, fields).map(tsvCell).join('\t'))];
-  return `${lines.join('\r\n')}\r\n`;
-}
-
-export function toCsv(rows, cfg) {
-  const fields = exportFields(cfg);
-  const lines = [csvColumns(cfg).map(csvCell).join(',')];
-  for (const r of rows) {
-    lines.push(rowCells(r, fields).map(csvCell).join(','));
-  }
-  return `${lines.join('\r\n')}\r\n`;
 }
 
 // --- eksport zbiorczy: /worklog/updated (id zmienionych worklogow) -> /worklog/list (do 1000 naraz) -> zgloszenia
@@ -351,15 +314,6 @@ export function exportRows(worklogs, issues, cfg, { from, to, project, fieldId, 
     .sort((x, y) => String(x.started).localeCompare(String(y.started)) || x.issue.localeCompare(y.issue));
 }
 
-/** Suma czasu per wartosc pola (podsumowanie eksportu). */
-export function totals(rows, fieldId) {
-  const out = {};
-  for (const r of rows) {
-    const k = (fieldId && r.values[fieldId]) || NONE;
-    out[k] = (out[k] || 0) + r.seconds;
-  }
-  return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([label, seconds]) => ({ label, seconds }));
-}
 
 // --- usuwanie pola razem z historia (FRG-14)
 

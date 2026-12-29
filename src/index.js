@@ -4,7 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
   ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, logWorkAvailable, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
-  adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, toTsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
+  adfText, migrate, pickValues, removeField, stripOps, sinceMs, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
 import { buildTimesheet, monthRange } from './lib/timesheet';
@@ -261,6 +261,7 @@ async function collectWorklogs(from, to, cfg) {
   return { worklogs, issues, scanned: ids.length };
 }
 
+/** Worklogi okresu z polami (pobieranie "Download worklogs" w Timesheet). */
 resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   const { from, to, project, fieldId, valueId } = payload || {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
@@ -271,10 +272,7 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   if (c.error) return c;
   const { worklogs, issues, scanned } = c;
   const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
-  return {
-    rows, csv: toCsv(rows, cfg), tsv: toTsv(rows, cfg), fields: exportFields(cfg), totals: totals(rows, fieldId || cfg.fields[0]?.id),
-    totalsBy: cfg.fields.find((f) => f.id === (fieldId || cfg.fields[0]?.id))?.label || '', scanned,
-  };
+  return { rows, fields: exportFields(cfg), scanned };
 }));
 
 /** Timesheet (FRG-22): miesiac 'YYYY-MM' + 1..3 miesiace -> siatka osoba / projekt x dzien (sumy w sekundach). */
