@@ -191,6 +191,9 @@ const App = () => {
       <Stack space="space.100">
         <Heading as="h2">Work attributes</Heading>
         <Text>Fields people fill in when logging work (Log work (with category)), for the whole Jira site. Each field has its own options and JQL rules deciding where it appears and whether it is required. Fields and options are deactivated, never deleted, so existing worklogs and exports keep their labels.</Text>
+        <SectionMessage appearance="information" title="Only Log work (with category)">
+          <Text>To hide Jira's own Log work button and Work log tab, choose "Work attributes (Log work with category)" as the time tracking provider in Settings - System - Time tracking. It applies to the whole site; switch back to the Jira provider there to undo.</Text>
+        </SectionMessage>
         {!admin && <SectionMessage appearance="warning"><Text>Read only - only Jira administrators can change the configuration.</Text></SectionMessage>}
         {msg && <SectionMessage appearance={msg.type}><Text>{msg.text}</Text></SectionMessage>}
       </Stack>

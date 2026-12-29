@@ -4,7 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
   ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
-  migrate, pickValues, removeField, stripOps, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
+  adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
 
@@ -163,7 +163,7 @@ resolver.define('getIssueWorklogs', safe(async ({ context }) => {
   const r = await jira('GET', route`/rest/api/3/issue/${issue.key}/worklog?expand=properties&maxResults=5000`);
   const worklogs = (r.worklogs || []).map((w) => ({
     id: w.id, author: w.author?.displayName || '', started: w.started, time: formatDuration(w.timeSpentSeconds || 0),
-    values: valuesOf(w, cfg),
+    values: valuesOf(w, cfg), comment: adfText(w.comment),
   })).sort((a, b) => String(b.started).localeCompare(String(a.started)));
   // kolumny: pola wg regul + pola, ktore maja wartosci w istniejacych worklogach
   const used = new Set(worklogs.flatMap((w) => Object.keys(w.values)));
