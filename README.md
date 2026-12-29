@@ -19,11 +19,10 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
   wywolaniem `/rest/api/3/jql/match` (ten sam JQL raz), JQL sprawdzany przy zapisie (`/jql/parse?validation=strict`, blad z nazwa pola
   i numerem reguly). Przyklad: Firma - `project = VS AND key in (VS-2, VS-3, VS-4)` -> Required; Branza - `key = VS-1` -> Required.
   Konfiguracje v1 i v2 (reguly wspolne dla pol) migrowane automatycznie
-- **Slowniki (FRG-13)**: pola **Klient/Branza** (68 klientow + 10 branz, nazwy z kolumny C) i **Produkt** (VC, V1, VOF)
-  z `slownik-klientow-jira.xls` -> `src/lib/dictionary.js`; wgrywane **raz w kazdym srodowisku** przy pierwszym odczycie konfiguracji
-  (`applySeed`, znacznik `seeds` w konfiguracji), dotychczasowe pola wylaczone; potem zmiany tylko w UI. Reguly (wymagane) wg srodowiska:
-  production (hobly.atlassian.net) - Klient/Branza `project in (V2, SDV, CRSN)`, Produkt `project = SDV`; development/staging (POC) -
-  `project in (CCD, CCD2, DEMO)` / `project = CCD2`
+- **Slownik (FRG-13)**: pole **Klient/Branza** (68 klientow + 10 branz, nazwy z kolumny C `slownik-klientow-jira.xls`) ->
+  `src/lib/dictionary.js`; wgrywane **raz w kazdym srodowisku** przy pierwszym odczycie konfiguracji (`applySeed`, znacznik `seeds`),
+  dotychczasowe pola wylaczone; potem zmiany tylko w UI. Regula (wymagane) wg srodowiska: production (hobly.atlassian.net)
+  `project in (V2, SDV, CRSN)`, development/staging (POC) `project in (CCD, CCD2, DEMO)`. Pole Produkt wycofane (usuwane Delete field)
 - **Usuwanie pola z historia (FRG-14)**: przycisk **Delete field...** -> okno z ostrzezeniem (nieodwracalne; wartosci znikaja ze
   wszystkich worklogow i z eksportu, takze wstecz; alternatywa = Deactivate field) i potwierdzeniem wpisaniem nazwy pola. Pole znika
   z konfiguracji od razu (`deletedFields` - nie wraca ze starego szkicu, id nie jest uzywane ponownie); wartosci usuwa w tle konsument
