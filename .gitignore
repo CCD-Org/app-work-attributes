@@ -5,3 +5,4 @@ node_modules/
 slownik-*.xls
 .~lock.*
 static/copy/build/
+static/grid/build/
