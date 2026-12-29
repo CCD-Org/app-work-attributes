@@ -85,10 +85,18 @@ export const KLIENT_BRANZA = [
 
 export const PRODUKT = ["VC", "V1", "VOF"];
 
-// Reguly na instancji POC (docelowo: Klient/Branza - V2, SDV, CRSN; Produkt - SDV).
-export const SEED_FIELDS = [
-  { id: 'klient-branza', label: 'Klient/Branża', active: true, options: KLIENT_BRANZA.map((label) => ({ label, active: true })),
-    rules: [{ id: 'klient-branza-r1', jql: 'project in (CCD, CCD2, DEMO)', state: 'required' }] },
-  { id: 'produkt', label: 'Produkt', active: true, options: PRODUKT.map((label) => ({ label, active: true })),
-    rules: [{ id: 'produkt-r1', jql: 'project = CCD2', state: 'required' }] },
-];
+// Reguly wg srodowiska Forge: production = instancja docelowa (hobly), pozostale = instancja POC.
+export const SEED_RULES = {
+  PRODUCTION: { 'klient-branza': 'project in (V2, SDV, CRSN)', produkt: 'project = SDV' },
+  default: { 'klient-branza': 'project in (CCD, CCD2, DEMO)', produkt: 'project = CCD2' },
+};
+
+export function seedFields(environmentType) {
+  const jql = SEED_RULES[environmentType] || SEED_RULES.default;
+  return [
+    { id: 'klient-branza', label: 'Klient/Branża', active: true, options: KLIENT_BRANZA.map((label) => ({ label, active: true })),
+      rules: [{ id: 'klient-branza-r1', jql: jql['klient-branza'], state: 'required' }] },
+    { id: 'produkt', label: 'Produkt', active: true, options: PRODUKT.map((label) => ({ label, active: true })),
+      rules: [{ id: 'produkt-r1', jql: jql.produkt, state: 'required' }] },
+  ];
+}

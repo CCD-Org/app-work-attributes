@@ -187,7 +187,8 @@ test('bulk export helpers: search starts 31 days before the range; batches of 10
 
 test('seed: dictionaries replace current fields once, old fields and options are deactivated', async () => {
   const { applySeed } = await import('../src/lib/attributes.js');
-  const { SEED_FIELDS, SEED_ID, KLIENT_BRANZA, PRODUKT } = await import('../src/lib/dictionary.js');
+  const { seedFields, SEED_ID, KLIENT_BRANZA, PRODUKT } = await import('../src/lib/dictionary.js');
+  const SEED_FIELDS = seedFields('DEVELOPMENT');
   const old = { ...CFG, fields: [...CFG.fields, { id: 'produkt', label: 'Produkt', active: true,
     options: [{ id: 'stary', label: 'Stary', active: true }], rules: [] }] };
   const r = applySeed(old, SEED_ID, SEED_FIELDS);
@@ -215,4 +216,12 @@ test('seed: dictionaries replace current fields once, old fields and options are
   // nowe srodowisko bez konfiguracji
   const fresh = applySeed(null, SEED_ID, SEED_FIELDS);
   assert.deepEqual(fresh.config.fields.map((f) => [f.id, f.active]), [['klient-branza', true], ['produkt', true]]);
+});
+
+test('seed rules: production targets the destination site projects, other environments the POC ones', async () => {
+  const { seedFields } = await import('../src/lib/dictionary.js');
+  const jql = (env) => seedFields(env).map((f) => f.rules[0].jql);
+  assert.deepEqual(jql('PRODUCTION'), ['project in (V2, SDV, CRSN)', 'project = SDV']);
+  assert.deepEqual(jql('STAGING'), ['project in (CCD, CCD2, DEMO)', 'project = CCD2']);
+  assert.deepEqual(jql(undefined), jql('DEVELOPMENT'));
 });

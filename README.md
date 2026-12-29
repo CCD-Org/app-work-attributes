@@ -21,8 +21,9 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
   Konfiguracje v1 i v2 (reguly wspolne dla pol) migrowane automatycznie
 - **Slowniki (FRG-13)**: pola **Klient/Branza** (68 klientow + 10 branz, nazwy z kolumny C) i **Produkt** (VC, V1, VOF)
   z `slownik-klientow-jira.xls` -> `src/lib/dictionary.js`; wgrywane **raz w kazdym srodowisku** przy pierwszym odczycie konfiguracji
-  (`applySeed`, znacznik `seeds` w konfiguracji), dotychczasowe pola wylaczone; potem zmiany tylko w UI. Reguly na instancji POC:
-  Klient/Branza `project in (CCD, CCD2, DEMO)`, Produkt `project = CCD2` (docelowo V2, SDV, CRSN / SDV) - wymagane
+  (`applySeed`, znacznik `seeds` w konfiguracji), dotychczasowe pola wylaczone; potem zmiany tylko w UI. Reguly (wymagane) wg srodowiska:
+  production (hobly.atlassian.net) - Klient/Branza `project in (V2, SDV, CRSN)`, Produkt `project = SDV`; development/staging (POC) -
+  `project in (CCD, CCD2, DEMO)` / `project = CCD2`
 - wartosci = wlasciwosc worklogu `work-attributes` (`{ <pole>: {id, label} }`), zapisywana w tym samym wywolaniu co worklog;
   worklogi z v1 (`work-attribute`) sa czytane jako pole `attribute` (konfiguracja v1 migrowana automatycznie)
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,
@@ -32,4 +33,5 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
   -> zgloszenia/epiki (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres";
   CSV z ochrona przed formulami (Excel)
 - wszystkie wywolania Jira w imieniu uzytkownika (`asUser`) - obowiazuja uprawnienia Jira
-- srodowiska: TEST -> Forge `development`, UAT -> `staging`, PROD -> `production`; testy logiki: `npm test`
+- srodowiska: TEST -> Forge `development`, UAT -> `staging` (cicd-proofofconcept), PROD -> `production` na **hobly.atlassian.net**
+  (zmienna `FORGE_SITE` srodowiska GitHub `prod` tego repo); testy logiki: `npm test`
