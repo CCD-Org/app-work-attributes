@@ -1,9 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, CodeBlock, DatePicker, DynamicTable, Heading, Inline, Label, SectionMessage, Select, Spinner, Stack, Tab, TabList,
+  Button, CodeBlock, DatePicker, DynamicTable, Frame, Heading, Inline, Label, SectionMessage, Select, Spinner, Stack, Tab, TabList,
   TabPanel, Tabs, Text, Textfield,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { events, invoke } from '@forge/bridge';
+
+// Przyciski kopiowania (FRG-19) sa w Frame (static/copy) - UI Kit nie ma dostepu do schowka. Dane: przy zmianie wyniku
+// i gdy Frame zglosi gotowosc (laduje sie pozniej niz strona).
+const useCopyFrame = (data) => {
+  useEffect(() => {
+    if (!data) return undefined;
+    const send = () => events.emit('work-attributes-export:data', { csv: data.csv, tsv: data.tsv, rows: data.rows.length });
+    const sub = events.on('work-attributes-export:ready', send);
+    send();
+    return () => { sub.then((s) => s.unsubscribe()); };
+  }, [data]);
+};
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const firstOfMonth = () => { const d = new Date(); return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1))); };
@@ -21,6 +33,7 @@ const App = () => {
   const [error, setError] = useState(null);
 
   useEffect(() => { invoke('getConfig').then((r) => r.config && setCfg(r.config)); }, []);
+  useCopyFrame(data);
 
   const run = async () => {
     setBusy(true);
@@ -48,7 +61,7 @@ const App = () => {
   return (
     <Stack space="space.200">
       <Heading as="h2">Worklog export</Heading>
-      <Text>Worklogs with their work attribute fields, issue (basket), epic and product. Filter, then copy the CSV (Excel: Data - From Text/CSV) or review the table.</Text>
+      <Text>Worklogs with their work attribute fields, issue (basket), epic and product. Filter, then copy: Copy for Excel pastes straight into cells, Copy CSV gives the CSV text (Excel: Data - From Text/CSV).</Text>
       <Inline space="space.200" alignBlock="end" shouldWrap>
         <Stack space="space.050"><Label labelFor="from">From</Label><DatePicker id="from" value={from} onChange={setFrom} /></Stack>
         <Stack space="space.050"><Label labelFor="to">To</Label><DatePicker id="to" value={to} onChange={setTo} /></Stack>
@@ -70,6 +83,7 @@ const App = () => {
           <Text>{`${data.rows.length} worklogs, ${hours(data.rows.reduce((s, r) => s + r.seconds, 0))} h`
             + (data.totalsBy ? ` - by ${data.totalsBy}: ${data.totals.map((t) => `${t.label} ${hours(t.seconds)} h`).join(', ')}` : '')}</Text>
           <Text>{`Scanned ${data.scanned} worklogs changed since the start of the range (incl. a 31-day margin for back-dated entries).`}</Text>
+          {data.rows.length > 0 && <Frame resource="copy" />}
           <Tabs id="out">
             <TabList><Tab>CSV</Tab><Tab>Table</Tab></TabList>
             <TabPanel><CodeBlock text={data.csv} language="text" /></TabPanel>
