@@ -224,12 +224,13 @@ async function issuesById(ids, cfg, over) {
   const epicIds = [...new Set(Object.values(epics).map((e) => e.id))];
   if (cfg.productField && epicIds.length) {
     const byId = await fetchIssues(epicIds, [cfg.productField]);
-    products = Object.fromEntries(Object.entries(byId).map(([id, is]) => [id, fieldText(is.fields[cfg.productField])]));
+    products = Object.fromEntries(Object.entries(byId).map(([id, is]) => [id, fieldText((is.fields || {})[cfg.productField])]));
   }
   return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
     const e = epics[id];
+    const f = is.fields || {};
     return [id, {
-      key: is.key, summary: is.fields.summary, project: is.fields.project?.key, projectName: is.fields.project?.name || '',
+      key: is.key, summary: f.summary || '', project: f.project?.key, projectName: f.project?.name || '',
       epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
     }];
   }));
