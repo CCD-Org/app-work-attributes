@@ -33,6 +33,16 @@ const App = () => {
 
   if (!form) return error ? <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage> : <Spinner label="Loading" />;
   if (form.error) return <SectionMessage appearance="error"><Text>{form.error}</Text></SectionMessage>;
+  if (form.unavailable) {
+    return (
+      <Stack space="space.150">
+        <SectionMessage appearance="information" title="Not available on this issue">
+          <Text>Your Jira administrator has limited where work can be logged with categories, and this issue is not included.</Text>
+        </SectionMessage>
+        <ButtonGroup label="Actions"><Button onClick={() => view.close()}>Close</Button></ButtonGroup>
+      </Stack>
+    );
+  }
 
   return (
     <Stack space="space.150">

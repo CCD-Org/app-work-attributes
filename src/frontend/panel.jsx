@@ -54,7 +54,7 @@ const App = () => {
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {!data.columns.length && <Text>No work attribute fields apply to this issue.</Text>}
       <DynamicTable head={head} rows={rows} emptyView="No work logged on this issue" />
-      <Text>Log new work: More actions (...) - Log work (with category).</Text>
+      <Text>{data.logWork === false ? 'Logging work is not available on this issue.' : 'Log new work: More actions (...) - Log work (with category).'}</Text>
     </Stack>
   );
 };

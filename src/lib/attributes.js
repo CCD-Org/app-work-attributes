@@ -104,12 +104,20 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
   for (const old of previous.fields) {   // pole tez sie wylacza, nie usuwa (historia eksportu)
     if (!fields.some((f) => f.id === old.id)) fields.push({ ...old, active: false });
   }
+  // gdzie dostepny jest Log work (with category) (FRG-16): reguly JQL bez stanu; brak regul = wszystkie zgloszenia
+  const logWorkRules = [];
+  for (const [i, r] of (input?.logWorkRules || []).entries()) {
+    const jql = String(r.jql || '').trim();
+    if (jql.length > 2000) return { error: `Log work availability, rule ${i + 1}: JQL too long` };
+    logWorkRules.push({ id: r.id || `lw-r${Date.now().toString(36)}${i}`, jql });
+  }
   const productField = String(input?.productField || '').trim();
   if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
   // seeds: znacznik jednorazowych migracji danych (applySeed) - przechodzi przez zapis, zeby seed nie wrocil
   const seeds = previous.seeds?.length ? { seeds: previous.seeds } : {};
   const gone = deleted.length ? { deletedFields: deleted } : {};
-  return { config: { version: 3, fields, productField, ...seeds, ...gone } };
+  const lw = logWorkRules.length ? { logWorkRules } : {};
+  return { config: { version: 3, fields, productField, ...seeds, ...gone, ...lw } };
 }
 
 /** Jednorazowe wgranie pol (np. slownikow) do konfiguracji: pola seeda zastepuja biezace o tym samym id, pozostale pola
@@ -127,6 +135,12 @@ export function applySeed(raw, seedId, seedFields) {
 export function allRules(cfg) {
   return cfg.fields.filter((f) => f.active !== false)
     .flatMap((f) => (f.rules || []).map((r) => ({ ...r, fieldId: f.id, fieldLabel: f.label })));
+}
+
+/** Log work (with category) na zgloszeniu: brak regul = wszedzie, inaczej gdy pasuje ktorakolwiek regula. */
+export function logWorkAvailable(cfg, matchedRuleIds) {
+  const rules = cfg.logWorkRules || [];
+  return !rules.length || rules.some((r) => matchedRuleIds.includes(r.id));
 }
 
 /** Reguly pasujace do zgloszenia -> pola do pokazania: [{ id, label, state, options (aktywne) }].
