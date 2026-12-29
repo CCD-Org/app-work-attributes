@@ -266,3 +266,17 @@ test('log work availability rules', async () => {
   assert.equal(validateConfig({ ...r.config, logWorkRules: [] }, r.config).config.logWorkRules, undefined);
   assert.match(validateConfig({ ...CFG, logWorkRules: [{ jql: 'x'.repeat(2001) }] }, CFG).error, /Log work availability, rule 1/);
 });
+
+test('export for Excel: tab-separated, one worklog per line, no tabs/newlines inside cells, formula guard', async () => {
+  const { toTsv, tsvCell } = await import('../src/lib/attributes.js');
+  assert.equal(tsvCell('a\tb\r\nc'), 'a b c');
+  assert.equal(tsvCell('=SUM(A1)'), "'=SUM(A1)");
+  const rows = [{ date: '2026-12-01', accountId: 'a1', author: 'Ann', issue: 'VS-1', summary: 'x', project: 'VS', epic: '', epicSummary: '',
+    product: '', values: { firma: 'Enea' }, seconds: 5400, started: '2026-12-01T09:00', comment: 'line1\nline2' }];
+  const lines = toTsv(rows, CFG).trimEnd().split('\r\n');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].split('\t').length, lines[1].split('\t').length);
+  assert.ok(lines[1].includes('\tEnea\t'));
+  assert.ok(lines[1].endsWith('\tline1 line2'));
+  assert.ok(lines[1].includes('\t1.50\t5400\t'));
+});

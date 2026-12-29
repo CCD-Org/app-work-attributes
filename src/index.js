@@ -4,7 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
   ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, logWorkAvailable, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
-  adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
+  adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, toTsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
 
@@ -263,7 +263,7 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   const issues = await issuesById([...new Set(worklogs.map((w) => String(w.issueId)))], cfg, over);
   const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
   return {
-    rows, csv: toCsv(rows, cfg), fields: exportFields(cfg), totals: totals(rows, fieldId || cfg.fields[0]?.id),
+    rows, csv: toCsv(rows, cfg), tsv: toTsv(rows, cfg), fields: exportFields(cfg), totals: totals(rows, fieldId || cfg.fields[0]?.id),
     totalsBy: cfg.fields.find((f) => f.id === (fieldId || cfg.fields[0]?.id))?.label || '', scanned: ids.length,
   };
 }));

@@ -70,6 +70,9 @@ resources:
     path: src/frontend/admin.jsx
   - key: export
     path: src/frontend/export.jsx
+  - key: copy
+    # przyciski kopiowania eksportu do schowka (FRG-19) - statyczna aplikacja w Frame, budowana przez npm run build
+    path: static/copy/build
   - key: icons
     path: icons
 app:

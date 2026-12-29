@@ -282,13 +282,29 @@ export function csvColumns(cfg) {
     ...exportFields(cfg).map((f) => f.label), 'Hours', 'Seconds', 'Started', 'Comment'];
 }
 
+function rowCells(r, fields) {
+  return [r.date, r.accountId, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary, r.product,
+    ...fields.map((f) => r.values[f.id] || ''), (r.seconds / 3600).toFixed(2), r.seconds, r.started, r.comment];
+}
+
+/** Komorka do wklejenia w Excel (tabulatory): bez tabulatorow i nowych linii, ochrona przed formulami jak w CSV. */
+export function tsvCell(v) {
+  const s = String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+  return /^[=+\-@]/.test(s) ? `'${s}` : s;
+}
+
+/** Eksport do schowka "dla Excela": wklejenie (Ctrl+V) rozklada wartosci na komorki. */
+export function toTsv(rows, cfg) {
+  const fields = exportFields(cfg);
+  const lines = [csvColumns(cfg).map(tsvCell).join('\t'), ...rows.map((r) => rowCells(r, fields).map(tsvCell).join('\t'))];
+  return `${lines.join('\r\n')}\r\n`;
+}
+
 export function toCsv(rows, cfg) {
   const fields = exportFields(cfg);
   const lines = [csvColumns(cfg).map(csvCell).join(',')];
   for (const r of rows) {
-    lines.push([r.date, r.accountId, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary, r.product,
-      ...fields.map((f) => r.values[f.id] || ''), (r.seconds / 3600).toFixed(2), r.seconds, r.started, r.comment]
-      .map(csvCell).join(','));
+    lines.push(rowCells(r, fields).map(csvCell).join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
 }

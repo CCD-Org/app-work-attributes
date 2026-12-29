@@ -40,6 +40,9 @@ zdefiniowanymi dla calej instancji Jira; eksport worklogow dla kontrolingu.
 - **eksport** (kolumny dla kontrolingu): `Date, Account ID, Person, Issue, Issue summary, Project, Epic, Epic summary, Product,
   <kolumna na kazde pole>, Hours, Seconds, Started, Comment`. Epik = rodzic na poziomie epika (dla podzadan - rodzic rodzica),
   produkt = pole wybrane w konfiguracji, czytane z epika
+- **kopiowanie eksportu (FRG-19)**: przyciski **Copy for Excel** (tabulatory - Ctrl+V rozklada na komorki) i **Copy CSV**; UI Kit nie
+  ma dostepu do schowka, wiec przyciski sa w `Frame` (statyczna aplikacja `static/copy`, budowana przez `npm run build` / `prepare`,
+  dane przez `events` z `@forge/bridge`); zapas: `execCommand('copy')`, a gdy przegladarka zablokuje - komunikat (zaznacz CSV i Ctrl+C)
 - eksport zbiorczy, bez limitu zgloszen: `/worklog/updated` (od daty "od" minus 31 dni zapasu) -> `/worklog/list` (1000 naraz)
   -> zgloszenia/epiki (`id in (...)`, 100 naraz); limit czasu wywolania Forge (~25 s) - przy przekroczeniu komunikat "krotszy zakres";
   CSV z ochrona przed formulami (Excel)

@@ -4,6 +4,8 @@
   "private": true,
   "description": "Forge: atrybut pracy przy logowaniu czasu (opcje admina dla calej instancji) i eksport worklogow",
   "scripts": {
+    "build": "node scripts/build-copy.mjs",
+    "prepare": "node scripts/build-copy.mjs",
     "test": "node --test"
   },
   "dependencies": {
@@ -17,5 +19,8 @@
   },
   "overrides": {
     "prosemirror-view": "^1.42.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   }
 }
