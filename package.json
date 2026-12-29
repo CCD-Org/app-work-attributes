@@ -4,8 +4,8 @@
   "private": true,
   "description": "Forge: atrybut pracy przy logowaniu czasu (opcje admina dla calej instancji) i eksport worklogow",
   "scripts": {
-    "build": "node scripts/build-copy.mjs",
-    "prepare": "node scripts/build-copy.mjs",
+    "build": "node scripts/build-static.mjs",
+    "prepare": "node scripts/build-static.mjs",
     "test": "node --test"
   },
   "dependencies": {

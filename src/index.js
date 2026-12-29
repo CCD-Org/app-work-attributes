@@ -7,6 +7,7 @@ import {
   adfText, migrate, pickValues, removeField, stripOps, sinceMs, toCsv, toTsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
+import { buildTimesheet, monthRange } from './lib/timesheet';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
@@ -228,20 +229,16 @@ async function issuesById(ids, cfg, over) {
   return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
     const e = epics[id];
     return [id, {
-      key: is.key, summary: is.fields.summary, project: is.fields.project?.key,
+      key: is.key, summary: is.fields.summary, project: is.fields.project?.key, projectName: is.fields.project?.name || '',
       epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
     }];
   }));
 }
 
-resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
+/** Worklogi z zakresu dat (uprawnienia zalogowanego uzytkownika) z danymi zgloszen -> { worklogs, issues, scanned } albo { error }. */
+async function collectWorklogs(from, to, cfg) {
   const t0 = Date.now();
   const over = () => Date.now() - t0 > TIME_BUDGET_MS;
-  const { from, to, project, fieldId, valueId } = payload || {};
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
-    return { error: 'Choose a valid date range' };
-  }
-  const cfg = await loadConfig(context);
   // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
   const ids = [];
   let since = sinceMs(from);
@@ -249,7 +246,7 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
     const page = await jira('GET', route`/rest/api/3/worklog/updated?since=${since}`);
     ids.push(...(page.values || []).map((v) => v.worklogId));
     if (page.lastPage || !page.values?.length) break;
-    if (over()) return { error: 'Too many worklogs changed since this date to export in one go - choose a shorter range' };
+    if (over()) return { error: 'Too many worklogs changed since this date to load in one go - choose a shorter range' };
     since = page.until;
   }
   // 2) worklogi z wartosciami pol, do 1000 w jednym zapytaniu; od razu filtr zakresu dat
@@ -257,15 +254,39 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   for (const batch of chunks(ids, LIST_BATCH)) {
     const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids: batch });
     worklogs.push(...(list || []).filter((w) => inRange(w, from, to)));
-    if (over()) return { error: 'Export took too long - choose a shorter range' };
+    if (over()) return { error: 'Loading took too long - choose a shorter range' };
   }
   // 3) zgloszenia, epiki i produkt
   const issues = await issuesById([...new Set(worklogs.map((w) => String(w.issueId)))], cfg, over);
+  return { worklogs, issues, scanned: ids.length };
+}
+
+resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
+  const { from, to, project, fieldId, valueId } = payload || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
+    return { error: 'Choose a valid date range' };
+  }
+  const cfg = await loadConfig(context);
+  const c = await collectWorklogs(from, to, cfg);
+  if (c.error) return c;
+  const { worklogs, issues, scanned } = c;
   const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
   return {
     rows, csv: toCsv(rows, cfg), tsv: toTsv(rows, cfg), fields: exportFields(cfg), totals: totals(rows, fieldId || cfg.fields[0]?.id),
-    totalsBy: cfg.fields.find((f) => f.id === (fieldId || cfg.fields[0]?.id))?.label || '', scanned: ids.length,
+    totalsBy: cfg.fields.find((f) => f.id === (fieldId || cfg.fields[0]?.id))?.label || '', scanned,
   };
+}));
+
+/** Timesheet (FRG-22): miesiac 'YYYY-MM' + 1..3 miesiace -> siatka osoba / projekt x dzien (sumy w sekundach). */
+resolver.define('getTimesheet', safe(async ({ payload, context }) => {
+  const range = monthRange(payload?.month, payload?.months ?? 1);
+  if (range.error) return range;
+  const cfg = await loadConfig(context);
+  const c = await collectWorklogs(range.from, range.to, cfg);
+  if (c.error) return c;
+  const rows = exportRows(c.worklogs, c.issues, cfg, { from: range.from, to: range.to });
+  const names = Object.fromEntries(Object.values(c.issues).map((i) => [i.project, i.projectName]));
+  return { ...range, ...buildTimesheet(rows, names), scanned: c.scanned };
 }));
 
 export const handler = resolver.getDefinitions();
