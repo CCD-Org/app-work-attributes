@@ -2,9 +2,10 @@ import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import {
-  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
+  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
   migrate, pickValues, sinceMs, toCsv, totals, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
+import { SEED_FIELDS, SEED_ID } from './lib/dictionary';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
@@ -12,7 +13,15 @@ const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zap
 const resolver = new Resolver();
 
 async function loadConfig() {
-  return migrate(await kvs.get(CONFIG_KEY));
+  const raw = await kvs.get(CONFIG_KEY);
+  // slowniki Klient/Branza i Produkt (FRG-13): raz w kazdym srodowisku, potem konfiguracja tylko z UI
+  const r = applySeed(raw, SEED_ID, SEED_FIELDS);
+  if (r.error) {
+    console.error(`work attributes seed ${SEED_ID}: ${r.error}`);
+    return migrate(raw);
+  }
+  if (r.changed) await kvs.set(CONFIG_KEY, r.config);
+  return r.config;
 }
 
 async function jira(method, path, body) {

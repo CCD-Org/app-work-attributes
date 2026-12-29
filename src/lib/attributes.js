@@ -104,7 +104,20 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
   }
   const productField = String(input?.productField || '').trim();
   if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
-  return { config: { version: 3, fields, productField } };
+  // seeds: znacznik jednorazowych migracji danych (applySeed) - przechodzi przez zapis, zeby seed nie wrocil
+  const seeds = previous.seeds?.length ? { seeds: previous.seeds } : {};
+  return { config: { version: 3, fields, productField, ...seeds } };
+}
+
+/** Jednorazowe wgranie pol (np. slownikow) do konfiguracji: pola seeda zastepuja biezace o tym samym id, pozostale pola
+ * sie wylaczaja (jak przy zapisie z UI - historia eksportu zostaje). Drugi raz nic nie zmienia (znacznik w cfg.seeds).
+ * -> { config, changed } albo { error }. */
+export function applySeed(raw, seedId, seedFields) {
+  const cfg = migrate(raw);
+  if ((cfg.seeds || []).includes(seedId)) return { config: cfg, changed: false };
+  const r = validateConfig({ fields: seedFields, productField: cfg.productField }, raw);
+  if (r.error) return r;
+  return { config: { ...r.config, seeds: [...(cfg.seeds || []), seedId] }, changed: true };
 }
 
 /** Reguly aktywnych pol (do dopasowania JQL): [{ id, jql, fieldId, state }]. */
