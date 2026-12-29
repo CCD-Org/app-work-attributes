@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
+import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
+import { FULL_WIDTH } from './layout';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
 const MONTHS = 12;   // ile miesiecy wstecz do wyboru
@@ -91,7 +92,7 @@ export const Timesheet = () => {
         <Stack space="space.100">
           <Text>{`${shown.people.length} people, ${hours(shown.total)} h from ${data.from} to ${data.to}`}</Text>
           {shown.people.length
-            ? <Frame resource="grid" />
+            ? <Box xcss={FULL_WIDTH}><Frame resource="grid" /></Box>
             : <SectionMessage appearance="information"><Text>No worklogs in this period.</Text></SectionMessage>}
         </Stack>
       )}
