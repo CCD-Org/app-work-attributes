@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
+import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text, UserPicker, useProductContext, xcss } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
 import { FULL_WIDTH } from './layout';
 import { DEFAULT_GROUPING, LEVELS, groupTimesheet } from '../lib/timesheet';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
+// FRG-33: filtr osob domyslnie = biezacy uzytkownik, filtrowany na serwerze (szybsze pierwsze ladowanie); pusty = wszyscy.
 // FRG-28: grupowanie wierszy - dowolna kombinacja poziomow, kolejnosc wyboru = zagniezdzenie; liczone tutaj, bez ponownego invoke.
 const MONTHS = 12;   // ile miesiecy wstecz do wyboru
 const pad = (n) => String(n).padStart(2, '0');
@@ -20,6 +21,7 @@ const SPAN = [1, 2, 3].map((n) => ({ value: n, label: n === 1 ? '1 month' : `${n
 const hours = (s) => (s / 3600).toFixed(2);
 const LEVEL_OPTIONS = LEVELS.map((l) => ({ value: l.id, label: l.label }));
 const DEFAULT_LEVELS = DEFAULT_GROUPING.map((id) => LEVEL_OPTIONS.find((o) => o.value === id));
+const PEOPLE = xcss({ minWidth: '260px' });
 const levelLabel = (id) => LEVEL_OPTIONS.find((o) => o.value === id)?.label || id;
 
 const useGridFrame = (payload) => {
@@ -29,7 +31,8 @@ const useGridFrame = (payload) => {
     const sub = events.on('work-attributes-grid:ready', send);
     // "Download worklogs" w Frame: worklogi okresu (jak eksport) -> z powrotem do Frame, ktory filtruje osoby i zapisuje plik
     const ex = events.on('work-attributes-grid:export', async ({ from, to } = {}) => {
-      const r = await invoke('exportWorklogs', { from, to }).catch((e) => ({ error: String(e?.message || e) }));
+      const r = await invoke('exportWorklogs', { from, to, accountIds: payload.selected })
+        .catch((e) => ({ error: String(e?.message || e) }));
       events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields });
     });
     send();
@@ -42,17 +45,23 @@ export const Timesheet = () => {
   const months = useMemo(monthOptions, []);
   const [month, setMonth] = useState(months[0]);
   const [span, setSpan] = useState(SPAN[0]);
-  const [people, setPeople] = useState([]);
+  const context = useProductContext();
+  const [people, setPeople] = useState(null);   // accountId[]; null do czasu poznania biezacego uzytkownika
+  useEffect(() => {
+    if (people === null && context) setPeople(context.accountId ? [context.accountId] : []);
+  }, [context]);
+  const peopleKey = (people || []).join(',');
   const [grouping, setGrouping] = useState(DEFAULT_LEVELS);
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (people === null) return undefined;
     let live = true;
     setBusy(true);
     setError(null);
-    invoke('getTimesheet', { month: month.value, months: span.value })
+    invoke('getTimesheet', { month: month.value, months: span.value, accountIds: people })
       .catch((e) => ({ error: String(e?.message || e) }))
       .then((r) => {
         if (!live) return;
@@ -60,20 +69,17 @@ export const Timesheet = () => {
         if (r.error) { setError(r.error); setData(null); } else setData(r);
       });
     return () => { live = false; };
-  }, [month, span]);
+  }, [month, span, peopleKey]);
 
-  const personOptions = useMemo(() => Object.entries(data?.names?.person || {})
-    .map(([value, label]) => ({ value, label: label || value }))
-    .sort((a, b) => a.label.localeCompare(b.label)), [data]);
   const shown = useMemo(() => {
     if (!data) return null;
-    const selected = people.map((p) => p.value);
+    const selected = people || [];
     const g = groupTimesheet(data, grouping.map((o) => o.value), selected);
     return {
       from: data.from, to: data.to, days: data.days, ...g, levelLabels: g.levels.map(levelLabel),
       today: new Date().toISOString().slice(0, 10), selected,
     };
-  }, [data, people, grouping]);
+  }, [data, peopleKey, grouping]);
   useGridFrame(shown);
 
   return (
@@ -84,9 +90,12 @@ export const Timesheet = () => {
           <Select inputId="month" options={months} value={month} onChange={(o) => o && setMonth(o)} /></Stack>
         <Stack space="space.050"><Label labelFor="span">Show</Label>
           <Select inputId="span" options={SPAN} value={span} onChange={(o) => o && setSpan(o)} /></Stack>
-        <Stack space="space.050"><Label labelFor="people">People</Label>
-          <Select inputId="people" isMulti options={personOptions} value={people} placeholder="Everyone"
-            onChange={(v) => setPeople(v || [])} /></Stack>
+        {people !== null && (
+          <Box xcss={PEOPLE}>
+            <UserPicker name="people" label="People" isMulti defaultValue={people} placeholder="Everyone (slower)"
+              onChange={(v) => setPeople((Array.isArray(v) ? v : v ? [v] : []).map((u) => u.id).filter(Boolean))} />
+          </Box>
+        )}
         <Stack space="space.050"><Label labelFor="grouping">Group rows by (in this order)</Label>
           <Select inputId="grouping" isMulti options={LEVEL_OPTIONS} value={grouping}
             onChange={(v) => setGrouping(v && v.length ? v : DEFAULT_LEVELS)} /></Stack>

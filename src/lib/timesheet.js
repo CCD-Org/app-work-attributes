@@ -96,3 +96,12 @@ export function groupTimesheet({ entries, names } = {}, levels, accountIds = nul
   const finish = (m) => [...m.values()].sort(order).map((n) => ({ ...n, children: finish(n.children) }));
   return { levels: lv, nodes: finish(root.children), dayTotals, total, people: people.size };
 }
+
+export const MAX_PEOPLE = 50;
+
+/** FRG-33: filtr osob z widoku -> unikalne accountId (max MAX_PEOPLE) albo null = wszyscy. */
+export function normalizeAccountIds(list) {
+  if (!Array.isArray(list)) return null;
+  const ids = [...new Set(list.filter((x) => typeof x === 'string' && /^[\w:-]{1,128}$/.test(x)))].slice(0, MAX_PEOPLE);
+  return ids.length ? ids : null;
+}

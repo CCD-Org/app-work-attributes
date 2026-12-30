@@ -7,7 +7,7 @@ import {
   adfText, migrate, pickValues, removeField, stripOps, sinceMs, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
-import { compactTimesheet, monthRange } from './lib/timesheet';
+import { compactTimesheet, monthRange, normalizeAccountIds } from './lib/timesheet';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
@@ -237,7 +237,8 @@ async function issuesById(ids, cfg, over) {
 }
 
 /** Worklogi z zakresu dat (uprawnienia zalogowanego uzytkownika) z danymi zgloszen -> { worklogs, issues, scanned } albo { error }. */
-async function collectWorklogs(from, to, cfg) {
+async function collectWorklogs(from, to, cfg, authors = null) {
+  const pick = authors ? new Set(authors) : null;   // FRG-33: tylko wybrane osoby - mniej zgloszen do pobrania
   const t0 = Date.now();
   const over = () => Date.now() - t0 > TIME_BUDGET_MS;
   // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
@@ -254,7 +255,7 @@ async function collectWorklogs(from, to, cfg) {
   const worklogs = [];
   for (const batch of chunks(ids, LIST_BATCH)) {
     const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids: batch });
-    worklogs.push(...(list || []).filter((w) => inRange(w, from, to)));
+    worklogs.push(...(list || []).filter((w) => inRange(w, from, to) && (!pick || pick.has(w.author?.accountId))));
     if (over()) return { error: 'Loading took too long - choose a shorter range' };
   }
   // 3) zgloszenia, epiki i produkt
@@ -264,12 +265,12 @@ async function collectWorklogs(from, to, cfg) {
 
 /** Worklogi okresu z polami (pobieranie "Download worklogs" w Timesheet). */
 resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
-  const { from, to, project, fieldId, valueId } = payload || {};
+  const { from, to, project, fieldId, valueId, accountIds } = payload || {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
     return { error: 'Choose a valid date range' };
   }
   const cfg = await loadConfig(context);
-  const c = await collectWorklogs(from, to, cfg);
+  const c = await collectWorklogs(from, to, cfg, normalizeAccountIds(accountIds));
   if (c.error) return c;
   const { worklogs, issues, scanned } = c;
   const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
@@ -281,7 +282,7 @@ resolver.define('getTimesheet', safe(async ({ payload, context }) => {
   const range = monthRange(payload?.month, payload?.months ?? 1);
   if (range.error) return range;
   const cfg = await loadConfig(context);
-  const c = await collectWorklogs(range.from, range.to, cfg);
+  const c = await collectWorklogs(range.from, range.to, cfg, normalizeAccountIds(payload?.accountIds));
   if (c.error) return c;
   const rows = exportRows(c.worklogs, c.issues, cfg, { from: range.from, to: range.to });
   const names = Object.fromEntries(Object.values(c.issues).map((i) => [i.project, i.projectName]));
