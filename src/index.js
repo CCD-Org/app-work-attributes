@@ -7,7 +7,7 @@ import {
   adfText, migrate, pickValues, removeField, stripOps, sinceMs, validateConfig, valuesOf, worklogRequest, exportRows,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
-import { buildTimesheet, monthRange } from './lib/timesheet';
+import { compactTimesheet, monthRange } from './lib/timesheet';
 
 const CONFIG_KEY = 'config';
 const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
@@ -276,7 +276,7 @@ resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
   return { rows, fields: exportFields(cfg), scanned };
 }));
 
-/** Timesheet (FRG-22): miesiac 'YYYY-MM' + 1..3 miesiace -> siatka osoba / projekt x dzien (sumy w sekundach). */
+/** Timesheet (FRG-22): miesiac 'YYYY-MM' + 1..3 miesiace -> zwarte wpisy (sumy w sekundach) + nazwy; grupowanie robi frontend (FRG-28). */
 resolver.define('getTimesheet', safe(async ({ payload, context }) => {
   const range = monthRange(payload?.month, payload?.months ?? 1);
   if (range.error) return range;
@@ -285,7 +285,7 @@ resolver.define('getTimesheet', safe(async ({ payload, context }) => {
   if (c.error) return c;
   const rows = exportRows(c.worklogs, c.issues, cfg, { from: range.from, to: range.to });
   const names = Object.fromEntries(Object.values(c.issues).map((i) => [i.project, i.projectName]));
-  return { ...range, ...buildTimesheet(rows, names), scanned: c.scanned };
+  return { ...range, ...compactTimesheet(rows, names), scanned: c.scanned };
 }));
 
 export const handler = resolver.getDefinitions();

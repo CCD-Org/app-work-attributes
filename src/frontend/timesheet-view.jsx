@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from '@forge/react';
 import { events, invoke } from '@forge/bridge';
 import { FULL_WIDTH } from './layout';
+import { DEFAULT_GROUPING, LEVELS, groupTimesheet } from '../lib/timesheet';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
+// FRG-28: grupowanie wierszy - dowolna kombinacja poziomow, kolejnosc wyboru = zagniezdzenie; liczone tutaj, bez ponownego invoke.
 const MONTHS = 12;   // ile miesiecy wstecz do wyboru
 const pad = (n) => String(n).padStart(2, '0');
 const monthOptions = () => {
@@ -16,6 +18,9 @@ const monthOptions = () => {
 };
 const SPAN = [1, 2, 3].map((n) => ({ value: n, label: n === 1 ? '1 month' : `${n} months` }));
 const hours = (s) => (s / 3600).toFixed(2);
+const LEVEL_OPTIONS = LEVELS.map((l) => ({ value: l.id, label: l.label }));
+const DEFAULT_LEVELS = DEFAULT_GROUPING.map((id) => LEVEL_OPTIONS.find((o) => o.value === id));
+const levelLabel = (id) => LEVEL_OPTIONS.find((o) => o.value === id)?.label || id;
 
 const useGridFrame = (payload) => {
   useEffect(() => {
@@ -38,6 +43,7 @@ export const Timesheet = () => {
   const [month, setMonth] = useState(months[0]);
   const [span, setSpan] = useState(SPAN[0]);
   const [people, setPeople] = useState([]);
+  const [grouping, setGrouping] = useState(DEFAULT_LEVELS);
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -56,27 +62,23 @@ export const Timesheet = () => {
     return () => { live = false; };
   }, [month, span]);
 
-  const personOptions = (data?.people || []).map((p) => ({ value: p.accountId || p.name, label: p.name }));
+  const personOptions = useMemo(() => Object.entries(data?.names?.person || {})
+    .map(([value, label]) => ({ value, label: label || value }))
+    .sort((a, b) => a.label.localeCompare(b.label)), [data]);
   const shown = useMemo(() => {
     if (!data) return null;
-    const pick = new Set(people.map((p) => p.value));
-    const list = pick.size ? data.people.filter((p) => pick.has(p.accountId || p.name)) : data.people;
-    const dayTotals = {};
-    let total = 0;
-    for (const p of list) {
-      for (const [d, s] of Object.entries(p.days)) dayTotals[d] = (dayTotals[d] || 0) + s;
-      total += p.total;
-    }
+    const selected = people.map((p) => p.value);
+    const g = groupTimesheet(data, grouping.map((o) => o.value), selected);
     return {
-      from: data.from, to: data.to, days: data.days, people: list, dayTotals, total, today: new Date().toISOString().slice(0, 10),
-      selected: [...pick],
+      from: data.from, to: data.to, days: data.days, ...g, levelLabels: g.levels.map(levelLabel),
+      today: new Date().toISOString().slice(0, 10), selected,
     };
-  }, [data, people]);
+  }, [data, people, grouping]);
   useGridFrame(shown);
 
   return (
     <Stack space="space.200">
-      <Text>Hours logged per person and project, by day. Shows the worklogs you can see in Jira.</Text>
+      <Text>Hours logged by day, with rows grouped the way you choose. Shows the worklogs you can see in Jira.</Text>
       <Inline space="space.200" alignBlock="end" shouldWrap>
         <Stack space="space.050"><Label labelFor="month">From month</Label>
           <Select inputId="month" options={months} value={month} onChange={(o) => o && setMonth(o)} /></Stack>
@@ -85,13 +87,16 @@ export const Timesheet = () => {
         <Stack space="space.050"><Label labelFor="people">People</Label>
           <Select inputId="people" isMulti options={personOptions} value={people} placeholder="Everyone"
             onChange={(v) => setPeople(v || [])} /></Stack>
+        <Stack space="space.050"><Label labelFor="grouping">Group rows by (in this order)</Label>
+          <Select inputId="grouping" isMulti options={LEVEL_OPTIONS} value={grouping}
+            onChange={(v) => setGrouping(v && v.length ? v : DEFAULT_LEVELS)} /></Stack>
       </Inline>
       {busy && <Spinner label="Loading worklogs" />}
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {shown && !busy && (
         <Stack space="space.100">
-          <Text>{`${shown.people.length} people, ${hours(shown.total)} h from ${data.from} to ${data.to}`}</Text>
-          {shown.people.length
+          <Text>{`${shown.people} ${shown.people === 1 ? 'person' : 'people'}, ${hours(shown.total)} h from ${data.from} to ${data.to}`}</Text>
+          {shown.nodes.length
             ? <Box xcss={FULL_WIDTH}><Frame resource="grid" /></Box>
             : <SectionMessage appearance="information"><Text>No worklogs in this period.</Text></SectionMessage>}
         </Stack>
