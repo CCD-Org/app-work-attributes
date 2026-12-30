@@ -78,3 +78,11 @@ test('grouping: people filter, normalization', () => {
   assert.deepEqual(normalizeGrouping([]), ['person', 'project']);
   assert.deepEqual(normalizeGrouping(['issue', 'bogus', 'issue', 'person']), ['issue', 'person']);
 });
+
+test('people filter: account ids normalized, empty -> everyone (null)', async () => {
+  const { normalizeAccountIds, MAX_PEOPLE } = await import('../src/lib/timesheet.js');
+  assert.deepEqual(normalizeAccountIds(['5ef39df2', 'qm:abc-1', '5ef39df2', '', 7, 'bad id']), ['5ef39df2', 'qm:abc-1']);
+  assert.equal(normalizeAccountIds([]), null);
+  assert.equal(normalizeAccountIds(undefined), null);
+  assert.equal(normalizeAccountIds(Array.from({ length: 80 }, (_, i) => `a${i}`)).length, MAX_PEOPLE);
+});
