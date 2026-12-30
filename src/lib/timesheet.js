@@ -1,4 +1,5 @@
-// Timesheet (FRG-22): siatka osoba -> projekty (wiersze) x dni (kolumny). Czyste funkcje - testowane bez Forge.
+// Timesheet (FRG-22, FRG-28): siatka - wiersze grupowane wg wybranych poziomow (osoba, projekt, epik, zgloszenie), kolumny = dni.
+// Czyste funkcje - testowane bez Forge; groupTimesheet uzywa tez frontend (zmiana grupowania bez ponownego pobierania).
 
 export const MAX_MONTHS = 3;
 
@@ -20,27 +21,78 @@ export function monthRange(month, months = 1) {
 
 const add = (obj, k, s) => { obj[k] = (obj[k] || 0) + s; };
 
-/** Wiersze eksportu -> { people: [{ accountId, name, total, days, projects: [{ key, name, total, days }] }], dayTotals, total }.
- * days = { 'YYYY-MM-DD': sekundy }; osoby alfabetycznie, projekty wg klucza. */
-export function buildTimesheet(rows, projectNames = {}) {
-  const people = {};
-  const dayTotals = {};
-  let total = 0;
+/** Poziomy grupowania wierszy (FRG-28). Kolejnosc wyboru = kolejnosc zagniezdzenia. */
+export const LEVELS = [
+  { id: 'person', label: 'Person' },
+  { id: 'project', label: 'Project' },
+  { id: 'epic', label: 'Epic' },
+  { id: 'issue', label: 'Issue' },
+];
+export const DEFAULT_GROUPING = ['person', 'project'];
+const NONE = { person: 'Unknown', project: 'No project', epic: 'No epic', issue: 'No issue' };
+const FIELD = { person: 'a', project: 'p', epic: 'e', issue: 'i' };
+
+/** Poprawna lista poziomow: znane, bez powtorzen; pusta -> domyslna. */
+export function normalizeGrouping(levels) {
+  const known = new Set(LEVELS.map((l) => l.id));
+  const out = [...new Set((levels || []).filter((l) => known.has(l)))];
+  return out.length ? out : [...DEFAULT_GROUPING];
+}
+
+/** Wiersze eksportu -> { entries: [{ a, p, e, i, d, s }], names: { person, project, epic, issue } }.
+ * Wpis = suma sekund na osobe / projekt / epik / zgloszenie / dzien. Epik = epik zgloszenia: worklog na samym epiku,
+ * na zgloszeniu pod nim albo na podzadaniu (epicOf). */
+export function compactTimesheet(rows, projectNames = {}) {
+  const sums = new Map();
+  const names = { person: {}, project: {}, epic: {}, issue: {} };
   for (const r of rows) {
     if (!r.seconds) continue;
-    const pid = r.accountId || r.author || '?';
-    const p = people[pid] || (people[pid] = { accountId: r.accountId || '', name: r.author || 'Unknown', total: 0, days: {}, projects: {} });
-    const key = r.project || '?';
-    const pr = p.projects[key] || (p.projects[key] = { key, name: projectNames[key] || '', total: 0, days: {} });
-    add(pr.days, r.date, r.seconds); pr.total += r.seconds;
-    add(p.days, r.date, r.seconds); p.total += r.seconds;
-    add(dayTotals, r.date, r.seconds); total += r.seconds;
+    const e = { a: r.accountId || r.author || '', p: r.project || '', e: r.epic || '', i: r.issue || '', d: r.date };
+    const k = [e.a, e.p, e.e, e.i, e.d].join('\u0000');
+    const cur = sums.get(k);
+    if (cur) cur.s += r.seconds; else sums.set(k, { ...e, s: r.seconds });
+    if (e.a) names.person[e.a] = r.author || names.person[e.a] || '';
+    if (e.p) names.project[e.p] = projectNames[e.p] || names.project[e.p] || '';
+    if (e.e) names.epic[e.e] = r.epicSummary || names.epic[e.e] || '';
+    if (e.i) names.issue[e.i] = r.summary || names.issue[e.i] || '';
   }
-  return {
-    people: Object.values(people)
-      .map((p) => ({ ...p, projects: Object.values(p.projects).sort((a, b) => a.key.localeCompare(b.key)) }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-    dayTotals,
-    total,
-  };
+  return { entries: [...sums.values()], names };
+}
+
+const order = (a, b) => {
+  if (a.level === 'person') return a.name.localeCompare(b.name);
+  if (!a.key !== !b.key) return a.key ? -1 : 1;   // "No epic" itp. na koncu
+  return a.key.localeCompare(b.key, undefined, { numeric: true });
+};
+
+/** Wpisy -> { levels, nodes: [{ id, level, key, name, total, days, children }], dayTotals, total, people }.
+ * accountIds (opcjonalnie) zaweza do wybranych osob; people = liczba osob w wyniku.
+ * Osoby po nazwie, projekty / epiki / zgloszenia po kluczu (CRSN-2 przed CRSN-10), brak wartosci na koncu. */
+export function groupTimesheet({ entries, names } = {}, levels, accountIds = null) {
+  const lv = normalizeGrouping(levels);
+  const pick = accountIds && accountIds.length ? new Set(accountIds) : null;
+  const root = { children: new Map() };
+  const dayTotals = {};
+  const people = new Set();
+  let total = 0;
+  for (const en of entries || []) {
+    if (pick && !pick.has(en.a)) continue;
+    people.add(en.a);
+    add(dayTotals, en.d, en.s); total += en.s;
+    let node = root;
+    for (const level of lv) {
+      const key = en[FIELD[level]] || '';
+      let child = node.children.get(key);
+      if (!child) {
+        const person = level === 'person';
+        const name = person ? names?.person?.[key] || NONE.person : (key ? names?.[level]?.[key] || '' : NONE[level]);
+        child = { id: `${node.id || ''}/${level}:${key}`, level, key: person ? '' : key, name, total: 0, days: {}, children: new Map() };
+        node.children.set(key, child);
+      }
+      add(child.days, en.d, en.s); child.total += en.s;
+      node = child;
+    }
+  }
+  const finish = (m) => [...m.values()].sort(order).map((n) => ({ ...n, children: finish(n.children) }));
+  return { levels: lv, nodes: finish(root.children), dayTotals, total, people: people.size };
 }

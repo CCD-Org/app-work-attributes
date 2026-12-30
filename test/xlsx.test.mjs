@@ -29,18 +29,22 @@ test('zip: crc32 of a known string', () => {
 test('xlsx: sheets, numbers as numbers, text escaped, bold header and person rows', () => {
   const data = {
     from: '2026-12-01', to: '2026-12-02', days: ['2026-12-01', '2026-12-02'],
-    people: [{ accountId: 'a', name: 'Ann <&>', total: 5400, days: { '2026-12-01': 5400 },
-      projects: [{ key: 'VS', name: 'Vercly', total: 5400, days: { '2026-12-01': 5400 } }] }],
+    levelLabels: ['Person', 'Project'],
+    nodes: [{ id: '/person:a', level: 'person', key: '', name: 'Ann <&>', total: 5400, days: { '2026-12-01': 5400 },
+      children: [{ id: '/person:a/project:VS', level: 'project', key: 'VS', name: 'Vercly', total: 5400, days: { '2026-12-01': 5400 }, children: [] }] }],
     dayTotals: { '2026-12-01': 5400 }, total: 5400,
   };
   const ts = timesheetSheet(data);
-  assert.deepEqual(ts.rows[1], ['Ann <&>', '', '', 1.5, '', 1.5]);
+  assert.deepEqual(ts.rows[0], ['Person', 'Project', '2026-12-01', '2026-12-02', 'Total']);
+  assert.deepEqual(ts.rows[1], ['Ann <&>', '', 1.5, '', 1.5]);
+  assert.deepEqual(ts.rows[2], ['Ann <&>', 'VS Vercly', 1.5, '', 1.5]);
+  assert.deepEqual(ts.rows[3], ['Total', '', 1.5, '', 1.5]);
   assert.deepEqual(ts.bold, [1, 3]);
   const files = unzip(xlsx([ts]));
   assert.ok(files['xl/workbook.xml'].includes('name="Timesheet"'));
   const sheet = files['xl/worksheets/sheet1.xml'];
   assert.ok(sheet.includes('Ann &lt;&amp;&gt;'));
-  assert.ok(sheet.includes('<c r="D2" s="1"><v>1.5</v></c>'));
+  assert.ok(sheet.includes('<c r="C2" s="1"><v>1.5</v></c>'));
   assert.ok(files['[Content_Types].xml'].includes('/xl/worksheets/sheet1.xml'));
 });
 

@@ -1,18 +1,25 @@
-// Arkusze do pobrania z siatki Timesheet (FRG-22). Czyste funkcje - testowane w node.
+// Arkusze do pobrania z siatki Timesheet (FRG-22, FRG-28). Czyste funkcje - testowane w node.
 const h = (s) => Math.round((s / 3600) * 100) / 100;
+const label = (n) => (n.key ? (n.name ? `${n.key} ${n.name}` : n.key) : n.name);
 
-/** Siatka jak na ekranie: osoba (suma), pod nia projekty; kolumny dni; wiersz Total. */
-export function timesheetSheet({ days, people, dayTotals, total }) {
-  const rows = [['Person', 'Project', 'Project name', ...days, 'Total']];
+/** Siatka jak na ekranie: kolumna na kazdy poziom grupowania (wypelnione tez poziomy nadrzedne - filtr w Excelu),
+ * wiersze grup pogrubione; kolumny dni; wiersz Total. */
+export function timesheetSheet({ days, nodes, dayTotals, total, levelLabels }) {
+  const levels = levelLabels && levelLabels.length ? levelLabels : ['Row'];
+  const rows = [[...levels, ...days, 'Total']];
   const bold = [];
   const cells = (map) => days.map((d) => (map[d] ? h(map[d]) : ''));
-  for (const p of people) {
-    bold.push(rows.length);
-    rows.push([p.name, '', '', ...cells(p.days), h(p.total)]);
-    for (const pr of p.projects) rows.push([p.name, pr.key, pr.name || '', ...cells(pr.days), h(pr.total)]);
-  }
+  const walk = (list, path) => {
+    for (const n of list) {
+      const p = [...path, label(n)];
+      if (n.children && n.children.length) bold.push(rows.length);
+      rows.push([...p, ...levels.slice(p.length).map(() => ''), ...cells(n.days), h(n.total)]);
+      if (n.children && n.children.length) walk(n.children, p);
+    }
+  };
+  walk(nodes || [], []);
   bold.push(rows.length);
-  rows.push(['Total', '', '', ...cells(dayTotals), h(total)]);
+  rows.push(['Total', ...levels.slice(1).map(() => ''), ...cells(dayTotals), h(total)]);
   return { name: 'Timesheet', rows, bold };
 }
 

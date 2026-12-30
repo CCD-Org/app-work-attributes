@@ -14,17 +14,19 @@ thead th.name { z-index: 3; background: var(--ds-surface-raised, #fff); }
 .total { font-weight: 600; border-left: 1px solid var(--ds-border, #091e4224); }
 .weekend { background: var(--ds-background-neutral, #091e420f); }
 .today { box-shadow: inset 2px 0 0 var(--ds-border-brand, #0c66e4), inset -2px 0 0 var(--ds-border-brand, #0c66e4); }
-tr.person td, tr.person th { font-weight: 600; background-color: var(--ds-background-neutral-subtle-hovered, #091e420a); }
-tr.person th.name { background: var(--ds-surface-sunken, #f7f8f9); }
-tr.project th.name { padding-left: 28px; font-weight: 400; }
-tr.project td { color: var(--ds-text, #172b4d); }
+/* FRG-28: poziomy drzewa - grupy pogrubione, pierwszy poziom z tlem; liscie zwykle */
+tr.group td, tr.group th { font-weight: 600; }
+tr.level-0.group td, tr.level-0.group th { background-color: var(--ds-background-neutral-subtle-hovered, #091e420a); }
+tr.level-0.group th.name { background: var(--ds-surface-sunken, #f7f8f9); }
+tr.leaf th.name { font-weight: 400; }
 .key { color: var(--ds-text-subtle, #44546f); margin-right: 6px; }
 tr.foot td, tr.foot th { font-weight: 700; border-top: 2px solid var(--ds-border-bold, #758195); border-bottom: 0;
   background: var(--ds-surface-raised, #fff); }
 tr.foot th.name { background: var(--ds-surface-raised, #fff); }
-button.toggle { all: unset; cursor: pointer; display: inline-block; width: 16px; color: var(--ds-icon, #44546f); }
+button.toggle, span.toggle { all: unset; cursor: pointer; display: inline-block; width: 16px; color: var(--ds-icon, #44546f); }
+span.toggle { cursor: default; }
 button.toggle:focus-visible { outline: 2px solid var(--ds-border-focused, #388bff); border-radius: 2px; }
-tr.project.hidden { display: none; }
+tr.hidden { display: none; }
 
 /* pasek pobierania (przyciski w stylu Atlassian) */
 .bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
