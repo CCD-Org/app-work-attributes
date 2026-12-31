@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text, UserPicker, useProductContext, xcss } from '@forge/react';
-import { events, invoke } from '@forge/bridge';
+import { events, invoke, requestJira } from '@forge/bridge';
 import { FULL_WIDTH } from './layout';
 import { DEFAULT_GROUPING, LEVELS, groupTimesheet } from '../lib/timesheet';
+import { jiraClient, loadExport, loadTimesheet } from '../lib/worklog-data';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
-// FRG-33: filtr osob domyslnie = biezacy uzytkownik, filtrowany na serwerze (szybsze pierwsze ladowanie); pusty = wszyscy.
+// FRG-33: filtr osob domyslnie = biezacy uzytkownik (szybsze pierwsze ladowanie); pusty = wszyscy.
+// FRG-38: worklogi laduje przegladarka (requestJira jako uzytkownik) - bez compute Forge i limitu 25 s; z serwera tylko konfiguracja.
 // FRG-28: grupowanie wierszy - dowolna kombinacja poziomow, kolejnosc wyboru = zagniezdzenie; liczone tutaj, bez ponownego invoke.
 const MONTHS = 12;   // ile miesiecy wstecz do wyboru
 const pad = (n) => String(n).padStart(2, '0');
@@ -22,22 +24,22 @@ const hours = (s) => (s / 3600).toFixed(2);
 const LEVEL_OPTIONS = LEVELS.map((l) => ({ value: l.id, label: l.label }));
 const DEFAULT_LEVELS = DEFAULT_GROUPING.map((id) => LEVEL_OPTIONS.find((o) => o.value === id));
 const PEOPLE = xcss({ minWidth: '260px' });
+const jira = jiraClient(requestJira);
 const levelLabel = (id) => LEVEL_OPTIONS.find((o) => o.value === id)?.label || id;
 
-const useGridFrame = (payload) => {
+const useGridFrame = (payload, cfg) => {
   useEffect(() => {
     if (!payload) return undefined;
     const send = () => events.emit('work-attributes-grid:data', payload);
     const sub = events.on('work-attributes-grid:ready', send);
     // "Download worklogs" w Frame: worklogi okresu (jak eksport) -> z powrotem do Frame, ktory filtruje osoby i zapisuje plik
     const ex = events.on('work-attributes-grid:export', async ({ from, to } = {}) => {
-      const r = await invoke('exportWorklogs', { from, to, accountIds: payload.selected })
-        .catch((e) => ({ error: String(e?.message || e) }));
+      const r = await loadExport(jira, cfg, { from, to, accountIds: payload.selected });
       events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields });
     });
     send();
     return () => { sub.then((s) => s.unsubscribe()); ex.then((s) => s.unsubscribe()); };
-  }, [payload]);
+  }, [payload, cfg]);
 };
 
 /** Zakladka Timesheet strony Worklogs (jedna jira:globalPage na aplikacje - Forge). */
@@ -52,24 +54,30 @@ export const Timesheet = () => {
   }, [context]);
   const peopleKey = (people || []).join(',');
   const [grouping, setGrouping] = useState(DEFAULT_LEVELS);
+  const [cfg, setCfg] = useState(null);   // konfiguracja pol (raz, z serwera)
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (people === null) return undefined;
+    invoke('getReportConfig')
+      .then((r) => (r.error ? setError(r.error) : setCfg(r.config)))
+      .catch((e) => setError(String(e?.message || e)));
+  }, []);
+
+  useEffect(() => {
+    if (people === null || !cfg) return undefined;
     let live = true;
     setBusy(true);
     setError(null);
-    invoke('getTimesheet', { month: month.value, months: span.value, accountIds: people })
-      .catch((e) => ({ error: String(e?.message || e) }))
+    loadTimesheet(jira, cfg, { month: month.value, months: span.value, accountIds: people })
       .then((r) => {
         if (!live) return;
         setBusy(false);
         if (r.error) { setError(r.error); setData(null); } else setData(r);
       });
     return () => { live = false; };
-  }, [month, span, peopleKey]);
+  }, [month, span, peopleKey, cfg]);
 
   const shown = useMemo(() => {
     if (!data) return null;
@@ -80,7 +88,7 @@ export const Timesheet = () => {
       today: new Date().toISOString().slice(0, 10), selected,
     };
   }, [data, peopleKey, grouping]);
-  useGridFrame(shown);
+  useGridFrame(shown, cfg);
 
   return (
     <Stack space="space.200">
@@ -100,7 +108,7 @@ export const Timesheet = () => {
           <Select inputId="grouping" isMulti options={LEVEL_OPTIONS} value={grouping}
             onChange={(v) => setGrouping(v && v.length ? v : DEFAULT_LEVELS)} /></Stack>
       </Inline>
-      {busy && <Spinner label="Loading worklogs" />}
+      {(busy || (!cfg && !error)) && <Spinner label="Loading worklogs" />}
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {shown && !busy && (
         <Stack space="space.100">
