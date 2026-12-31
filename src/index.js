@@ -157,11 +157,17 @@ function fieldTypeId(context, localId) {
 async function existingLinked(cfg) {
   const ids = linkedFields(cfg).map((l) => l.jiraField);
   if (!ids.length) return {};
-  const r = await jira('GET', route`/rest/api/3/field`);
-  return Object.fromEntries((r || []).filter((f) => ids.includes(f.id)).map((f) => [f.id, f.name]));
+  // GET /field nie zwraca pol typu aplikacji (Forge) - wyszukiwanie po id je zwraca
+  const query = new URLSearchParams([...ids.map((id) => ['id', id]), ['maxResults', '50']]);
+  const r = await jira('GET', route`/rest/api/3/field/search?${query}`);
+  return Object.fromEntries((r?.values || []).filter((f) => ids.includes(f.id)).map((f) => [f.id, f.name]));
 }
 
-resolver.define('getJiraFields', safe(async ({ context }) => ({ existing: await existingLinked(await loadConfig(context)) })));
+resolver.define('getJiraFields', safe(async ({ context }) => {
+  // wyszukiwanie pol wymaga administratora - pozostali widza ustawienia bez sprawdzania istnienia pol
+  if (!(await isAdmin())) return { existing: null };
+  return { existing: await existingLinked(await loadConfig(context)) };
+}));
 
 // tworzenie pola Jira dla listy (wymaga manage:jira-configuration i administratora); ekrany i "wymagane" - w Jira
 resolver.define('createJiraField', safe(async ({ payload, context }) => {
