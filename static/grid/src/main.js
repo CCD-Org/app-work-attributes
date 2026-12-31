@@ -131,7 +131,7 @@ async function main() {
   await events.on('work-attributes-grid:rows', (r) => {
     $('dl-rows').disabled = !current;
     if (!r || r.error) { say(r?.error || 'Could not collect worklogs', true); return; }
-    const sheet = worklogSheet(r.rows || [], r.fields || [], current?.selected);
+    const sheet = worklogSheet(r.rows || [], r.fields || [], current?.selected, r.epicColumns || []);
     save(xlsx([sheet, timesheetSheet(current)]), `worklogs-${period(current)}.xlsx`);
     say(`${sheet.rows.length - 1} worklogs`);
   });

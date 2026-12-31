@@ -56,3 +56,10 @@ test('worklog sheet: only selected people', () => {
   assert.equal(s.rows[1][1], 'Bob');
   assert.equal(worklogSheet(rows, [], []).rows.length, 3);
 });
+
+test('worklog sheet: epic list columns (FRG-44) after Epic summary', () => {
+  const rows = [{ accountId: 'a', author: 'Ann', date: '2026-12-01', issue: 'VS-1', seconds: 3600, values: {}, epicValues: { produkt: 'Vercly Core' } }];
+  const s = worklogSheet(rows, [], null, [{ id: 'produkt', label: 'Product (epic)' }]);
+  assert.deepEqual(s.rows[0].slice(5, 9), ['Epic', 'Epic summary', 'Product (epic)', 'Hours']);
+  assert.equal(s.rows[1][7], 'Vercly Core');
+});

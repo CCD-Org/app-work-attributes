@@ -1,7 +1,7 @@
 // FRG-38: worklogs + issues for the Timesheet and its .xlsx download. Runs in the browser (requestJira from @forge/bridge,
 // as the viewer - same permissions as before with asUser), so it costs no Forge compute and has no 25 s limit.
 // The Jira client is injected: jira(method, path, body) -> JSON (frontend: bridge, tests: fake).
-import { ISSUE_BATCH, LIST_BATCH, chunks, epicOf, exportFields, exportRows, fieldText, inRange, sinceMs } from './attributes.js';
+import { ISSUE_BATCH, LIST_BATCH, chunks, epicOf, epicValues, exportFields, exportRows, inRange, linkedFields, sinceMs } from './attributes.js';
 import { compactTimesheet, monthRange, normalizeAccountIds } from './timesheet.js';
 
 export const TIME_BUDGET_MS = 120000;
@@ -65,7 +65,7 @@ const byIds = (jira, ids, fields, over) => Promise.all(chunks(ids, ISSUE_BATCH)
   .map((batch) => searchAll(jira, `id in (${batch.join(',')})`, fields, over)))
   .then((parts) => Object.assign({}, ...parts));
 
-/** Issues by id -> { id: { key, summary, project, projectName, epic, epicSummary, product } }.
+/** Issues by id -> { id: { key, summary, project, projectName, epic, epicSummary, epicValues: { <list id>: label } } }.
  * known = issues already loaded with ISSUE_FIELDS (JQL route), so they are not fetched again. */
 export async function issuesById(jira, ids, cfg, over, known = {}) {
   const missing = ids.filter((id) => !known[id]);
@@ -86,19 +86,21 @@ export async function issuesById(jira, ids, cfg, over, known = {}) {
       if (e?.epic) epics[id] = e.epic;
     }
   }
-  // product: field on the epic (configuration)
-  let products = {};
+  // FRG-44: values of the lists' Jira fields on the epic (e.g. Product, Klient/Branza)
+  let values = {};
   const epicIds = [...new Set(Object.values(epics).map((e) => e.id))];
-  if (cfg.productField && epicIds.length) {
-    const found = await byIds(jira, epicIds, [cfg.productField], over);
-    products = Object.fromEntries(Object.entries(found).map(([id, is]) => [id, fieldText((is.fields || {})[cfg.productField])]));
+  const jf = linkedFields(cfg).map((l) => l.jiraField);
+  if (jf.length && epicIds.length) {
+    const found = await byIds(jira, epicIds, jf, over);
+    values = Object.fromEntries(Object.entries(found).map(([id, is]) => [id,
+      Object.fromEntries(Object.entries(epicValues(cfg, is.fields)).map(([k, v]) => [k, v.label]))]));
   }
   return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
     const e = epics[id];
     const f = is.fields || {};
     return [id, {
       key: is.key, summary: f.summary || '', project: f.project?.key, projectName: f.project?.name || '',
-      epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
+      epic: e?.key || '', epicSummary: e?.summary || '', epicValues: (e && values[e.id]) || {},
     }];
   }));
 }
@@ -187,6 +189,7 @@ export async function loadExport(jira, cfg, { from, to, accountIds } = {}) {
       return { error: 'Choose a valid date range' };
     }
     const c = await collectWorklogs(jira, from, to, cfg, accountIds);
-    return { rows: exportRows(c.worklogs, c.issues, cfg, { from, to }), fields: exportFields(cfg), scanned: c.scanned };
+    const epicColumns = linkedFields(cfg).map((l) => ({ id: l.id, label: `${l.label} (epic)` }));
+    return { rows: exportRows(c.worklogs, c.issues, cfg, { from, to }), fields: exportFields(cfg), epicColumns, scanned: c.scanned };
   } catch (e) { return fail(e); }
 }

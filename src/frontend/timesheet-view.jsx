@@ -41,7 +41,7 @@ const useGridFrame = (payload, cfg, onLog) => {
     // "Download worklogs" w Frame: worklogi okresu (jak eksport) -> z powrotem do Frame, ktory filtruje osoby i zapisuje plik
     const ex = events.on('work-attributes-grid:export', async ({ from, to } = {}) => {
       const r = await loadExport(jira, cfg, { from, to, accountIds: payload.selected });
-      events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields });
+      events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields, epicColumns: r.epicColumns });
     });
     const lg = events.on('work-attributes-grid:log', ({ issueKey, date } = {}) => issueKey && onLog({ issueKey, date }));
     send();

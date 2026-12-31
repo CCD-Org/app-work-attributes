@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box, Button, ButtonGroup, DynamicTable, Heading, Inline, Label, Lozenge, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle,
-  ModalTransition, SectionMessage, Select, Spinner, Stack, Text, TextArea, Textfield, xcss,
+  ModalTransition, SectionMessage, Select, Spinner, Stack, Text, TextArea, Textfield, useProductContext, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -147,7 +147,36 @@ const LogWorkRules = ({ rules, admin, onChange }) => {
   );
 };
 
-const FieldCard = ({ field, admin, onChange, onDelete }) => (
+// FRG-44: pole Jira listy - tworzone tutaj; ekrany i "wymagane" w Jira; wartosc na epiku = domyslna w Log work
+const JiraField = ({ field, admin, existing, onCreate, busy }) => {
+  const linked = field.jiraField;
+  const alive = linked && existing && existing[linked.id] !== undefined;
+  return (
+    <Stack space="space.100">
+      <Heading as="h5">Jira field</Heading>
+      {alive && (
+        <Stack space="space.050">
+          <Inline space="space.100" alignBlock="center">
+            <Lozenge appearance="success">Created</Lozenge>
+            <Text>{`${existing[linked.id]} (${linked.id})`}</Text>
+          </Inline>
+          <Text>Its options are this list's options. Add it to screens (e.g. the Epic screens) and make it required in Jira's field configuration, like any field. When an issue's epic has it filled in, Log work (with category) starts with that value.</Text>
+        </Stack>
+      )}
+      {linked && existing && !alive && (
+        <SectionMessage appearance="warning"><Text>{`The Jira field ${linked.name} (${linked.id}) no longer exists in Jira. Create a new one if you still need it.`}</Text></SectionMessage>
+      )}
+      {!alive && (
+        <Stack space="space.050">
+          {!linked && <Text>Optional: a Jira field (e.g. on epics) with this list's options. When an issue's epic has it filled in, Log work starts with that value.</Text>}
+          {admin && <Inline><Button isDisabled={busy || !existing} onClick={onCreate}>Create Jira field</Button></Inline>}
+        </Stack>
+      )}
+    </Stack>
+  );
+};
+
+const FieldCard = ({ field, admin, onChange, onDelete, existing, onCreateJira, busy }) => (
   <Box padding="space.200" xcss={CARD}>
     <Stack space="space.200">
       <Inline space="space.100" alignBlock="center">
@@ -160,6 +189,7 @@ const FieldCard = ({ field, admin, onChange, onDelete }) => (
       </Inline>
       <Options field={field} admin={admin} onChange={onChange} />
       <Rules field={field} admin={admin} onChange={onChange} idPrefix={field.id} />
+      {onCreateJira && <JiraField field={field} admin={admin} existing={existing} onCreate={onCreateJira} busy={busy} />}
     </Stack>
   </Box>
 );
@@ -168,7 +198,8 @@ const App = () => {
   const [saved, setSaved] = useState(null);
   const [draft, setDraft] = useState(null);
   const [admin, setAdmin] = useState(false);
-  const [jiraFields, setJiraFields] = useState([]);
+  const [existing, setExisting] = useState(null);   // pola Jira list, ktore istnieja: { id: nazwa }
+  const context = useProductContext();
   const [newField, setNewField] = useState(EMPTY_FIELD);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -179,7 +210,7 @@ const App = () => {
     invoke('getConfig').then((r) => {
       if (r.error) return setMsg({ type: 'error', text: r.error });
       setSaved(r.config); setDraft(r.config); setAdmin(r.admin); setJobs(r.jobs || []);
-      if (r.admin) invoke('getJiraFields').then((f) => setJiraFields(f.fields || []));
+      invoke('getJiraFields').then((f) => (f.error ? setMsg({ type: 'error', text: f.error }) : setExisting(f.existing || {})));
       return null;
     });
   }, []);
@@ -189,7 +220,8 @@ const App = () => {
     const r = await invoke('saveConfig', { config }).catch((e) => ({ error: String(e?.message || e) }));
     setBusy(false);
     if (r.error) return setMsg({ type: 'error', text: r.error });
-    setSaved(r.config); setDraft(r.config); setMsg({ type: 'success', text: 'Saved' });
+    setSaved(r.config); setDraft(r.config);
+    setMsg(r.warnings?.length ? { type: 'warning', text: `Saved. ${r.warnings.join(' ')}` } : { type: 'success', text: 'Saved' });
     if (done) done();
     return null;
   };
@@ -207,10 +239,20 @@ const App = () => {
     return null;
   };
 
+  const createJira = async (field) => {
+    setBusy(true);
+    const r = await invoke('createJiraField', { fieldId: field.id, localId: context?.localId })
+      .catch((e) => ({ error: String(e?.message || e) }));
+    setBusy(false);
+    if (r.error) return setMsg({ type: 'error', text: r.error });
+    setSaved(r.config); setDraft(r.config); setExisting(r.existing || {});
+    setMsg({ type: 'success', text: `Jira field ${field.label} created. Add it to screens in Jira (e.g. Epic), and make it required in the field configuration if needed.` });
+    return null;
+  };
+
   if (!draft) return msg ? <SectionMessage appearance="error"><Text>{msg.text}</Text></SectionMessage> : <Spinner label="Loading" />;
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const setField = (i, f) => setDraft({ ...draft, fields: draft.fields.map((x, j) => (j === i ? f : x)) });
-  const productOptions = jiraFields.map((f) => ({ label: `${f.name} (${f.id})`, value: f.id }));
 
   return (
     <Stack space="space.400">
@@ -229,7 +271,10 @@ const App = () => {
         <Heading as="h3">Current fields</Heading>
         {!draft.fields.length && <Text>No fields yet - create the first one below.</Text>}
         {draft.fields.map((f, i) => (
-          <FieldCard key={f.id} field={f} admin={admin} onChange={(x) => setField(i, x)}
+          <FieldCard key={f.id} field={f} admin={admin} onChange={(x) => setField(i, x)} existing={existing} busy={busy}
+            onCreateJira={saved.fields.some((x) => x.id === f.id) ? () => (dirty
+              ? setMsg({ type: 'warning', text: 'Save or discard your changes before creating a Jira field.' })
+              : createJira(f)) : null}
             onDelete={saved.fields.some((x) => x.id === f.id) ? () => (dirty
               ? setMsg({ type: 'warning', text: 'Save or discard your changes before deleting a field.' })
               : setDeleting(f)) : null} />
@@ -240,13 +285,6 @@ const App = () => {
               onClose={() => setDeleting(null)} onDelete={(confirm) => deleteField(deleting, confirm)} />
           )}
         </ModalTransition>
-        <Stack space="space.100">
-          <Heading as="h4">Product (export)</Heading>
-          <Text>Field on the epic exported as Product (e.g. Vercly Core / Go / ONE).</Text>
-          <Select inputId="product" isDisabled={!admin} isClearable options={productOptions} placeholder="None"
-            value={productOptions.find((o) => o.value === draft.productField) || (draft.productField ? { label: draft.productField, value: draft.productField } : null)}
-            onChange={(o) => setDraft({ ...draft, productField: o?.value || '' })} />
-        </Stack>
         {jobs.length > 0 && <DeleteJobs jobs={jobs} onRefresh={refreshJobs} />}
         {admin && (
           <ButtonGroup label="Save">

@@ -19,7 +19,16 @@ export const LogWorkForm = ({ issueKey, initialDate, initialTime, onDone, onCanc
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    invoke('getLogForm', issueKey ? { issueKey } : {}).then(setForm).catch((e) => setError(String(e?.message || e)));
+    invoke('getLogForm', issueKey ? { issueKey } : {}).then((f) => {
+      // FRG-44: wartosci z epika (pole Jira listy) jako domyslne - do zmiany przez uzytkownika
+      const start = {};
+      for (const fl of f?.fields || []) {
+        const o = fl.options.find((x) => x.id === f.defaults?.[fl.id]);
+        if (o) start[fl.id] = { label: o.label, value: o.id };
+      }
+      setValues(start);
+      setForm(f);
+    }).catch((e) => setError(String(e?.message || e)));
   }, [issueKey]);
 
   const save = async () => {

@@ -23,15 +23,15 @@ export function timesheetSheet({ days, nodes, dayTotals, total, levelLabels }) {
   return { name: 'Timesheet', rows, bold };
 }
 
-/** Worklogi (jak eksport CSV) wybranych osob: liczby jako liczby. */
-export function worklogSheet(rows, fields, accountIds = null) {
+/** Worklogi (jak eksport CSV) wybranych osob: liczby jako liczby. epicColumns (FRG-44): wartosci list z pola Jira na epiku. */
+export function worklogSheet(rows, fields, accountIds = null, epicColumns = []) {
   const pick = accountIds && accountIds.length ? new Set(accountIds) : null;
-  const out = [['Date', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary', 'Product',
-    ...fields.map((f) => f.label), 'Hours', 'Started', 'Comment']];
+  const out = [['Date', 'Person', 'Issue', 'Issue summary', 'Project', 'Epic', 'Epic summary',
+    ...epicColumns.map((c) => c.label), ...fields.map((f) => f.label), 'Hours', 'Started', 'Comment']];
   for (const r of rows) {
     if (pick && !pick.has(r.accountId || r.author)) continue;
-    out.push([r.date, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary, r.product,
-      ...fields.map((f) => r.values[f.id] || ''), h(r.seconds), r.started, r.comment]);
+    out.push([r.date, r.author, r.issue, r.summary, r.project, r.epic, r.epicSummary,
+      ...epicColumns.map((c) => r.epicValues?.[c.id] || ''), ...fields.map((f) => r.values[f.id] || ''), h(r.seconds), r.started, r.comment]);
   }
   return { name: 'Worklogs', rows: out };
 }

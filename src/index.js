@@ -4,6 +4,7 @@ import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
   PROPERTY_KEY, allRules, applySeed, logWorkAvailable, fieldStates, formatDuration, adfText, migrate, pickValues, removeField, stripOps, validateConfig, valuesOf, worklogRequest,
+  FIELD_TYPE_KEY, epicDefaults, epicOf, epicValues, linkJiraField, linkedFields, listOfJiraField,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
 
@@ -141,9 +142,55 @@ resolver.define('deleteField', safe(async ({ payload, context }) => {
   return { config, jobs: await deleteJobs(config) };
 }));
 
-resolver.define('getJiraFields', safe(async () => {
+// --- pola Jira list (FRG-44): typ pola aplikacji "Work attribute list", opcje = opcje listy
+const APP_UUID = '220bd67c-0611-4c50-8be2-2cc1d954f5bf';   // app.id z manifest.yml
+const EXTENSION = new RegExp(`^ari:cloud:ecosystem::extension/${APP_UUID}/([0-9a-f-]+)/static/`);
+
+/** Id typu pola: ari:cloud:ecosystem::extension/{app}/{srodowisko}/static/work-attribute-list (srodowisko z localId modulu). */
+function fieldTypeId(context, localId) {
+  const env = EXTENSION.exec(context.localId || '')?.[1] || EXTENSION.exec(String(localId || ''))?.[1] || context.environmentId;
+  if (!/^[0-9a-f-]+$/.test(env || '')) throw new Error('Cannot tell the app environment - reload the page');
+  return `ari:cloud:ecosystem::extension/${APP_UUID}/${env}/static/${FIELD_TYPE_KEY}`;
+}
+
+/** Pola Jira przypiete do list, ktore jeszcze istnieja w Jira: { <id pola Jira>: nazwa }. */
+async function existingLinked(cfg) {
+  const ids = linkedFields(cfg).map((l) => l.jiraField);
+  if (!ids.length) return {};
   const r = await jira('GET', route`/rest/api/3/field`);
-  return { fields: (r || []).filter((f) => f.custom).map((f) => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+  return Object.fromEntries((r || []).filter((f) => ids.includes(f.id)).map((f) => [f.id, f.name]));
+}
+
+resolver.define('getJiraFields', safe(async ({ context }) => ({ existing: await existingLinked(await loadConfig(context)) })));
+
+// tworzenie pola Jira dla listy (wymaga manage:jira-configuration i administratora); ekrany i "wymagane" - w Jira
+resolver.define('createJiraField', safe(async ({ payload, context }) => {
+  if (!(await isAdmin())) return { error: 'Only Jira administrators can create fields' };
+  const cfg = await readConfig(context);
+  const list = cfg.fields.find((f) => f.id === payload?.fieldId);
+  if (!list) return { error: 'This list no longer exists - reload the page' };
+  if (list.jiraField && (await existingLinked(cfg))[list.jiraField.id]) return { error: `${list.label} already has a Jira field` };
+  const created = await jira('POST', route`/rest/api/3/field`, {
+    name: list.label, type: fieldTypeId(context, payload?.localId),
+    description: `Options from the "${list.label}" list in Work attributes settings. On an epic, it prefills Log work (with category).`,
+  });
+  // pole bez kontekstu nie jest dostepne w zadnym projekcie - kontekst globalny (zawezenie: Jira - Custom fields - Contexts)
+  const ctx = await jira('GET', route`/rest/api/3/field/${created.id}/context`);
+  if (!ctx?.values?.length) {
+    await jira('POST', route`/rest/api/3/field/${created.id}/context`, { name: 'Default context', projectIds: [], issueTypeIds: [] });
+  }
+  const config = linkJiraField(await readConfig(context), list.id, { id: created.id, name: created.name });
+  await kvs.set(CONFIG_KEY, config);
+  remember(context, config);
+  return { config, existing: await existingLinked(config) };
+}));
+
+// edycja pola na zgloszeniu: opcje listy przypietej do pola (aktywne)
+resolver.define('getListOptions', safe(async ({ payload, context }) => {
+  const fieldId = context.extension?.fieldId || payload?.fieldId;
+  const list = listOfJiraField(await loadConfig(context), fieldId);
+  if (!list) return { error: 'This field is not linked to a list in Work attributes settings' };
+  return { label: list.label, options: list.options.filter((o) => o.active !== false).map((o) => ({ id: o.id, label: o.label })) };
 }));
 
 resolver.define('saveConfig', safe(async ({ payload }) => {
@@ -163,15 +210,46 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
       return { error: bad.map(({ q, rule }) => `${where(rule)}: ${q.errors.join('; ')}`).join(' | ') };
     }
   }
+  // zmiana nazwy listy -> nazwa jej pola Jira (bez przerywania zapisu, gdy sie nie uda)
+  const before = migrate(await kvs.get(CONFIG_KEY));
+  const warnings = [];
+  for (const f of r.config.fields.filter((x) => x.jiraField)) {
+    const old = before.fields.find((x) => x.id === f.id);
+    if (!old || old.label === f.label) continue;
+    try {
+      await jira('PUT', route`/rest/api/3/field/${f.jiraField.id}`, { name: f.label });
+      f.jiraField = { ...f.jiraField, name: f.label };
+    } catch (e) { warnings.push(`Jira field of ${f.label} not renamed: ${e.message}`); }
+  }
   await kvs.set(CONFIG_KEY, r.config);
   forgetConfig();
-  return { config: r.config };
+  return { config: r.config, warnings };
 }));
 
 // --- Log work (akcja zgloszenia)
+/** Wartosci list z polem Jira na epiku zgloszenia (samo zgloszenie, epik-rodzic, epik rodzica podzadania); brak dostepu = {}. */
+async function epicListValues(cfg, issue) {
+  const jf = linkedFields(cfg).map((l) => l.jiraField);
+  if (!jf.length) return {};
+  try {
+    const want = ['issuetype', 'parent', 'summary', ...jf].join(',');
+    let is = await jira('GET', route`/rest/api/3/issue/${issue.key || issue.id}?fields=${want}`);
+    let e = epicOf(is);
+    if (e.via) e = epicOf(await jira('GET', route`/rest/api/3/issue/${e.via}?fields=issuetype,parent,summary`));
+    if (!e.epic) return {};
+    if (e.epic.id !== is.id) is = await jira('GET', route`/rest/api/3/issue/${e.epic.id}?fields=${jf.join(',')}`);
+    return epicValues(cfg, is.fields);
+  } catch {
+    return {};
+  }
+}
+
 resolver.define('getLogForm', safe(async ({ payload, context }) => {
-  const { fields, logWork } = await issueFields(await loadConfig(context), context, payload?.issueKey);
-  return logWork ? { fields } : { unavailable: true };
+  const cfg = await loadConfig(context);
+  const { issue, fields, logWork } = await issueFields(cfg, context, payload?.issueKey);
+  if (!logWork) return { unavailable: true };
+  // FRG-44: wartosc z epika = domyslna w formularzu (uzytkownik moze zmienic)
+  return { fields, defaults: epicDefaults(fields, await epicListValues(cfg, issue)) };
 }));
 
 resolver.define('logWork', safe(async ({ payload, context }) => {

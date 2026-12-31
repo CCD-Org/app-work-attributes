@@ -19,7 +19,6 @@ const CFG = {
       options: [{ id: 'banki', label: 'banki', active: true }, { id: 'leasing', label: 'leasing', active: true }],
       rules: [{ id: 'b-sianie', jql: 'project = VS AND summary ~ SIANIE', state: 'required' }] },
   ],
-  productField: 'customfield_10050',
 };
 const wl = (id, started, seconds, values, issueId = 10001, extra = {}) => ({
   id, issueId, started, timeSpentSeconds: seconds, author: { accountId: `acc-${id}`, displayName: 'Ann' },
@@ -37,7 +36,8 @@ test('v1 config migrates to one field with an all-issues rule', () => {
   const m = migrate({ required: true, options: [{ id: 'dev', label: 'Development', active: true }] });
   assert.equal(m.version, 3);
   assert.deepEqual(m.fields.map((f) => [f.id, f.label, f.rules]), [['attribute', 'Work attribute', [{ id: 'all', jql: '', state: 'required' }]]]);
-  assert.deepEqual(migrate(null), { version: 3, fields: [], productField: '' });
+  assert.deepEqual(migrate(null), { version: 3, fields: [] });
+  assert.equal('productField' in migrate({ version: 3, fields: [], productField: 'customfield_1' }), false);
 });
 
 test('v2 shared rules move into each field they set', () => {
@@ -48,7 +48,7 @@ test('v2 shared rules move into each field they set', () => {
       { id: 'r2', jql: '', states: { branza: 'required' } }],
   };
   const m = migrate(v2);
-  assert.equal(m.productField, 'customfield_1');
+  assert.equal('productField' in m, false);
   assert.deepEqual(m.fields[0].rules, [{ id: 'r1-firma', jql: 'project = VS', state: 'required' }]);
   assert.deepEqual(m.fields[1].rules, [{ id: 'r1-branza', jql: 'project = VS', state: 'optional' }, { id: 'r2-branza', jql: '', state: 'required' }]);
 });
@@ -66,7 +66,6 @@ test('config: fields with own options and rules; removed fields/options kept ina
   assert.equal(firma.rules[1].id, 'f-tech');
   assert.ok(firma.rules[0].id.startsWith('firma-r'));
   assert.equal(r.config.fields.find((f) => f.id === 'branza').active, false);
-  assert.equal(r.config.productField, '');
 });
 
 test('config errors name the field and rule', () => {
@@ -76,7 +75,6 @@ test('config errors name the field and rule', () => {
     /Branża, rule 1: the field is required but has no active options/);
   assert.equal(validateConfig({ fields: [{ label: 'Branża', options: [], rules: [{ jql: '', state: 'optional' }] }] }).error, undefined);
   assert.match(validateConfig({ fields: [{ label: 'Firma' }, { label: 'firma' }] }).error, /Duplicate field/);
-  assert.match(validateConfig({ fields: [], productField: 'drop table' }).error, /product field/);
 });
 
 test('all rules of active fields carry their field; field states from matched rules', () => {
@@ -150,8 +148,8 @@ test('product field text from select, multi-select, text and empty', () => {
 
 test('export rows: controlling columns, one row per worklog, filters', () => {
   const issues = {
-    10001: { key: 'VS-4', summary: 'OPIEKA - obecni klienci', project: 'VS', epic: '', epicSummary: '', product: '' },
-    10002: { key: 'TECH-7', summary: 'Integracja SSO', project: 'TECH', epic: 'TECH-1', epicSummary: 'Logowanie', product: 'Vercly Core' },
+    10001: { key: 'VS-4', summary: 'OPIEKA - obecni klienci', project: 'VS', epic: '', epicSummary: '' },
+    10002: { key: 'TECH-7', summary: 'Integracja SSO', project: 'TECH', epic: 'TECH-1', epicSummary: 'Logowanie', epicValues: { produkt: 'Vercly Core' } },
   };
   const logs = [
     wl(2, '2026-12-05T09:00:00.000+0100', 1800, { firma: { id: 'pko-bp', label: 'PKO BP' } }),
@@ -164,7 +162,8 @@ test('export rows: controlling columns, one row per worklog, filters', () => {
   const rows = exportRows(logs, issues, CFG, range);
   assert.deepEqual(rows.map((r) => `${r.date} ${r.issue} ${r.values.firma || '-'}`),
     ['2026-12-01 VS-4 Enea', '2026-12-02 TECH-7 -', '2026-12-05 VS-4 PKO BP']);
-  assert.equal(rows[1].product, 'Vercly Core');
+  assert.deepEqual(rows[1].epicValues, { produkt: 'Vercly Core' });
+  assert.deepEqual(rows[0].epicValues, {});
   assert.equal(rows[1].epic, 'TECH-1');
   assert.equal(rows[0].accountId, 'acc-1');
   assert.deepEqual(exportRows(logs, issues, CFG, { ...range, project: 'TECH' }).map((r) => r.issue), ['TECH-7']);
@@ -188,7 +187,6 @@ test('seed: dictionaries replace current fields once, old fields and options are
   assert.equal(r.error, undefined);
   assert.equal(r.changed, true);
   assert.deepEqual(r.config.seeds, [SEED_ID]);
-  assert.equal(r.config.productField, 'customfield_10050');
   const by = Object.fromEntries(r.config.fields.map((f) => [f.id, f]));
   assert.equal(by.firma.active, false);
   assert.equal(by.branza.active, false);
@@ -267,4 +265,25 @@ test('seed rules per site: each production site gets its own projects, unknown s
   assert.equal(jql('PRODUCTION', 'https://hobly.atlassian.net/'), 'project in (V2, SDV, CRSN)');
   assert.equal(jql('PRODUCTION', 'https://other.atlassian.net'), 'project in (V2, SDV, CRSN)');
   assert.equal(jql('DEVELOPMENT', undefined), 'project in (CCD, CCD2, DEMO)');
+});
+
+test('Jira field of a list (FRG-44): linked by the server only, kept on save, epic value -> Log work default', async () => {
+  const { linkJiraField, linkedFields, listOfJiraField, epicValues, epicDefaults, listValueLabel } = await import('../src/lib/attributes.js');
+  const linked = linkJiraField(CFG, 'firma', { id: 'customfield_10100', name: 'Firma' });
+  assert.deepEqual(linkedFields(linked), [{ id: 'firma', label: 'Firma', jiraField: 'customfield_10100', active: true }]);
+  assert.throws(() => linkJiraField(CFG, 'firma', { id: 'summary' }), /Invalid Jira field/);
+  // zapis z przegladarki nie ustawia ani nie kasuje pola Jira
+  const saved = validateConfig({ fields: linked.fields.map(({ jiraField, ...f }) => (f.id === 'branza' ? { ...f, jiraField: { id: 'customfield_1' } } : f)) }, linked);
+  assert.equal(saved.config.fields.find((f) => f.id === 'firma').jiraField.id, 'customfield_10100');
+  assert.equal(saved.config.fields.find((f) => f.id === 'branza').jiraField, undefined);
+  assert.equal(listOfJiraField(linked, 'customfield_10100').id, 'firma');
+  assert.equal(listOfJiraField(linked, 'customfield_999'), null);
+  // etykieta wg aktualnej opcji (zmiana nazwy), inaczej zapisana
+  assert.equal(listValueLabel(linked, 'firma', { id: 'enea', label: 'stara' }), 'Enea');
+  assert.equal(listValueLabel(linked, 'firma', { id: 'gone', label: 'Gone' }), 'Gone');
+  const ev = epicValues(linked, { customfield_10100: { id: 'enea', label: 'x' }, customfield_1: { id: 'banki' } });
+  assert.deepEqual(ev, { firma: { id: 'enea', label: 'Enea' } });
+  const form = [{ id: 'firma', options: [{ id: 'enea' }] }, { id: 'branza', options: [{ id: 'banki' }] }];
+  assert.deepEqual(epicDefaults(form, ev), { firma: 'enea' });
+  assert.deepEqual(epicDefaults(form, { firma: { id: 'pko-bp' } }), {});   // opcja nieaktywna / poza formularzem
 });
