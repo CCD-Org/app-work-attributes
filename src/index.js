@@ -3,14 +3,11 @@ import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
-  ISSUE_BATCH, LIST_BATCH, PROPERTY_KEY, allRules, applySeed, logWorkAvailable, chunks, epicOf, exportFields, fieldStates, fieldText, formatDuration, inRange,
-  adfText, migrate, pickValues, removeField, stripOps, sinceMs, validateConfig, valuesOf, worklogRequest, exportRows,
+  PROPERTY_KEY, allRules, applySeed, logWorkAvailable, fieldStates, formatDuration, adfText, migrate, pickValues, removeField, stripOps, validateConfig, valuesOf, worklogRequest,
 } from './lib/attributes';
 import { SEED_ID, seedFields } from './lib/dictionary';
-import { compactTimesheet, monthRange, normalizeAccountIds } from './lib/timesheet';
 
 const CONFIG_KEY = 'config';
-const TIME_BUDGET_MS = 20000;   // wywolanie resolvera ma ~25 s - zostawiamy zapas na odpowiedz
 const JOB_PREFIX = 'delete-job:';   // stan zadania czyszczenia historii usunietego pola
 const CLEANUP_BUDGET_MS = 600000;   // konsument kolejki ma timeoutSeconds 900 - po tym czasie kontynuacja w nowym zdarzeniu
 const deleteQueue = new Queue({ key: 'delete-field-history' });
@@ -18,7 +15,20 @@ const deleteQueue = new Queue({ key: 'delete-field-history' });
 const resolver = new Resolver();
 
 /** Reguly seeda: strona (context.siteUrl, produkcja na kilku stronach) albo context.environmentType (POC vs docelowa). */
+// FRG-38: konfiguracja w pamieci instancji funkcji przez CONFIG_TTL_MS (zapis w tej instancji odswieza od razu;
+// inne instancje widza zmiane najpozniej po CONFIG_TTL_MS).
+const CONFIG_TTL_MS = 60000;
+let cached = null;   // { key, at, config }
+const cacheKey = (context) => `${context?.environmentType || ''}|${context?.siteUrl || ''}`;
+const remember = (context, config) => { cached = { key: cacheKey(context), at: Date.now(), config }; return config; };
+const forgetConfig = () => { cached = null; };
+
 async function loadConfig(context) {
+  if (cached && cached.key === cacheKey(context) && Date.now() - cached.at < CONFIG_TTL_MS) return cached.config;
+  return remember(context, await readConfig(context));
+}
+
+async function readConfig(context) {
   const raw = await kvs.get(CONFIG_KEY);
   // slowniki Klient/Branza i Produkt (FRG-13): raz w kazdym srodowisku, potem konfiguracja tylko z UI
   const r = applySeed(raw, SEED_ID, seedFields(context?.environmentType, context?.siteUrl));
@@ -105,7 +115,7 @@ resolver.define('getDeleteJobs', safe(async ({ context }) => ({ jobs: await dele
 // trwale usuniecie pola: od razu z konfiguracji (formularz, panel, eksport), wartosci z worklogow - zadanie w tle
 resolver.define('deleteField', safe(async ({ payload, context }) => {
   if (!(await isAdmin())) return { error: 'Only Jira administrators can delete fields' };
-  const cfg = await loadConfig(context);
+  const cfg = await readConfig(context);   // zapis: zawsze swieza konfiguracja, nie z pamieci
   const field = cfg.fields.find((f) => f.id === payload?.fieldId);
   if (!field) return { error: 'This field no longer exists - reload the page' };
   if (String(payload?.confirm || '').trim() !== field.label) return { error: `Type the field name "${field.label}" exactly to confirm` };
@@ -115,6 +125,7 @@ resolver.define('deleteField', safe(async ({ payload, context }) => {
     startedAt: new Date().toISOString(), by: context.accountId || '',
   });
   await kvs.set(CONFIG_KEY, config);
+  remember(context, config);
   await deleteQueue.push({ body: { fieldId: field.id, since: 0 } });
   return { config, jobs: await deleteJobs(config) };
 }));
@@ -142,6 +153,7 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
     }
   }
   await kvs.set(CONFIG_KEY, r.config);
+  forgetConfig();
   return { config: r.config };
 }));
 
@@ -193,101 +205,9 @@ resolver.define('setValue', safe(async ({ payload, context }) => {
 }));
 
 // --- eksport (strona globalna): zbiorczo, bez limitu liczby zgloszen
-async function issuesById(ids, cfg, over) {
-  const fetchIssues = async (idList, fields) => {
-    const out = {};
-    for (const batch of chunks(idList, ISSUE_BATCH)) {
-      const r = await jira('POST', route`/rest/api/3/search/jql`, { jql: `id in (${batch.join(',')})`, fields, maxResults: ISSUE_BATCH });
-      for (const is of r.issues || []) out[is.id] = is;
-      if (over()) throw new Error('Export took too long - choose a shorter range or a project');
-    }
-    return out;
-  };
-  const issues = await fetchIssues(ids, ['summary', 'project', 'parent', 'issuetype']);
-  // epik: rodzic na poziomie 1; dla podzadan - rodzic rodzica
-  const epics = {};
-  const via = {};
-  for (const is of Object.values(issues)) {
-    const e = epicOf(is);
-    if (e.epic) epics[is.id] = e.epic;
-    else if (e.via) via[is.id] = e.via;
-  }
-  if (Object.keys(via).length) {
-    const parents = await fetchIssues([...new Set(Object.values(via))], ['summary', 'parent', 'issuetype']);
-    for (const [id, pid] of Object.entries(via)) {
-      const e = parents[pid] && epicOf(parents[pid]);
-      if (e?.epic) epics[id] = e.epic;
-    }
-  }
-  // produkt: pole na epiku (konfiguracja)
-  let products = {};
-  const epicIds = [...new Set(Object.values(epics).map((e) => e.id))];
-  if (cfg.productField && epicIds.length) {
-    const byId = await fetchIssues(epicIds, [cfg.productField]);
-    products = Object.fromEntries(Object.entries(byId).map(([id, is]) => [id, fieldText((is.fields || {})[cfg.productField])]));
-  }
-  return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
-    const e = epics[id];
-    const f = is.fields || {};
-    return [id, {
-      key: is.key, summary: f.summary || '', project: f.project?.key, projectName: f.project?.name || '',
-      epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
-    }];
-  }));
-}
-
-/** Worklogi z zakresu dat (uprawnienia zalogowanego uzytkownika) z danymi zgloszen -> { worklogs, issues, scanned } albo { error }. */
-async function collectWorklogs(from, to, cfg, authors = null) {
-  const pick = authors ? new Set(authors) : null;   // FRG-33: tylko wybrane osoby - mniej zgloszen do pobrania
-  const t0 = Date.now();
-  const over = () => Date.now() - t0 > TIME_BUDGET_MS;
-  // 1) id worklogow zmienionych od "from" (minus zapas), strony po 1000
-  const ids = [];
-  let since = sinceMs(from);
-  for (;;) {
-    const page = await jira('GET', route`/rest/api/3/worklog/updated?since=${since}`);
-    ids.push(...(page.values || []).map((v) => v.worklogId));
-    if (page.lastPage || !page.values?.length) break;
-    if (over()) return { error: 'Too many worklogs changed since this date to load in one go - choose a shorter range' };
-    since = page.until;
-  }
-  // 2) worklogi z wartosciami pol, do 1000 w jednym zapytaniu; od razu filtr zakresu dat
-  const worklogs = [];
-  for (const batch of chunks(ids, LIST_BATCH)) {
-    const list = await jira('POST', route`/rest/api/3/worklog/list?expand=properties`, { ids: batch });
-    worklogs.push(...(list || []).filter((w) => inRange(w, from, to) && (!pick || pick.has(w.author?.accountId))));
-    if (over()) return { error: 'Loading took too long - choose a shorter range' };
-  }
-  // 3) zgloszenia, epiki i produkt
-  const issues = await issuesById([...new Set(worklogs.map((w) => String(w.issueId)))], cfg, over);
-  return { worklogs, issues, scanned: ids.length };
-}
-
-/** Worklogi okresu z polami (pobieranie "Download worklogs" w Timesheet). */
-resolver.define('exportWorklogs', safe(async ({ payload, context }) => {
-  const { from, to, project, fieldId, valueId, accountIds } = payload || {};
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
-    return { error: 'Choose a valid date range' };
-  }
-  const cfg = await loadConfig(context);
-  const c = await collectWorklogs(from, to, cfg, normalizeAccountIds(accountIds));
-  if (c.error) return c;
-  const { worklogs, issues, scanned } = c;
-  const rows = exportRows(worklogs, issues, cfg, { from, to, project: project || '', fieldId, valueId });
-  return { rows, fields: exportFields(cfg), scanned };
-}));
-
-/** Timesheet (FRG-22): miesiac 'YYYY-MM' + 1..3 miesiace -> zwarte wpisy (sumy w sekundach) + nazwy; grupowanie robi frontend (FRG-28). */
-resolver.define('getTimesheet', safe(async ({ payload, context }) => {
-  const range = monthRange(payload?.month, payload?.months ?? 1);
-  if (range.error) return range;
-  const cfg = await loadConfig(context);
-  const c = await collectWorklogs(range.from, range.to, cfg, normalizeAccountIds(payload?.accountIds));
-  if (c.error) return c;
-  const rows = exportRows(c.worklogs, c.issues, cfg, { from: range.from, to: range.to });
-  const names = Object.fromEntries(Object.values(c.issues).map((i) => [i.project, i.projectName]));
-  return { ...range, ...compactTimesheet(rows, names), scanned: c.scanned };
-}));
+/** Timesheet (FRG-22/38): dane laduje przegladarka (src/lib/worklog-data.js, requestJira jako uzytkownik) - tu tylko
+ * konfiguracja pol (wartosci atrybutow, pole produktu). */
+resolver.define('getReportConfig', safe(async ({ context }) => ({ config: await loadConfig(context) })));
 
 export const handler = resolver.getDefinitions();
 

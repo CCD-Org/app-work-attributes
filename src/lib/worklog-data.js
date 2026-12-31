@@ -1,0 +1,187 @@
+// FRG-38: worklogs + issues for the Timesheet and its .xlsx download. Runs in the browser (requestJira from @forge/bridge,
+// as the viewer - same permissions as before with asUser), so it costs no Forge compute and has no 25 s limit.
+// The Jira client is injected: jira(method, path, body) -> JSON (frontend: bridge, tests: fake).
+import { ISSUE_BATCH, LIST_BATCH, chunks, epicOf, exportFields, exportRows, fieldText, inRange, sinceMs } from './attributes.js';
+import { compactTimesheet, monthRange, normalizeAccountIds } from './timesheet.js';
+
+export const TIME_BUDGET_MS = 120000;
+export const PARALLEL_ISSUES = 6;
+export const WORKLOG_PAGE = 5000;
+const DAY_MS = 86400000;
+const ISSUE_FIELDS = ['summary', 'project', 'parent', 'issuetype'];
+
+/** fetch-like request(path, init) -> Response  =>  jira(method, path, body) -> JSON (null for 204), error with Jira's message. */
+export function jiraClient(request) {
+  return async (method, path, body) => {
+    const res = await request(path, {
+      method,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const e = await res.json();
+        msg = [...(e.errorMessages || []), ...Object.values(e.errors || {})].join('; ') || msg;
+      } catch { /* no body */ }
+      throw new Error(`Jira: ${msg}`);
+    }
+    return res.status === 204 ? null : res.json();
+  };
+}
+
+/** Runs fn over items with at most `limit` at once; results in input order. */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+const budget = (now = Date.now) => {
+  const t0 = now();
+  return () => now() - t0 > TIME_BUDGET_MS;
+};
+
+async function searchAll(jira, jql, fields, over) {
+  const out = {};
+  let nextPageToken;
+  do {
+    const r = await jira('POST', '/rest/api/3/search/jql', { jql, fields, maxResults: ISSUE_BATCH, ...(nextPageToken ? { nextPageToken } : {}) });
+    for (const is of r.issues || []) out[is.id] = is;
+    nextPageToken = r.nextPageToken;
+    if (over()) throw new Error('Loading took too long - choose a shorter range or fewer people');
+  } while (nextPageToken);
+  return out;
+}
+
+const byIds = (jira, ids, fields, over) => Promise.all(chunks(ids, ISSUE_BATCH)
+  .map((batch) => searchAll(jira, `id in (${batch.join(',')})`, fields, over)))
+  .then((parts) => Object.assign({}, ...parts));
+
+/** Issues by id -> { id: { key, summary, project, projectName, epic, epicSummary, product } }.
+ * known = issues already loaded with ISSUE_FIELDS (JQL route), so they are not fetched again. */
+export async function issuesById(jira, ids, cfg, over, known = {}) {
+  const missing = ids.filter((id) => !known[id]);
+  const issues = { ...Object.fromEntries(ids.filter((id) => known[id]).map((id) => [id, known[id]])),
+    ...(missing.length ? await byIds(jira, missing, ISSUE_FIELDS, over) : {}) };
+  // epic: parent on level 1; for sub-tasks the parent's parent
+  const epics = {};
+  const via = {};
+  for (const is of Object.values(issues)) {
+    const e = epicOf(is);
+    if (e.epic) epics[is.id] = e.epic;
+    else if (e.via) via[is.id] = e.via;
+  }
+  if (Object.keys(via).length) {
+    const parents = await byIds(jira, [...new Set(Object.values(via))], ['summary', 'parent', 'issuetype'], over);
+    for (const [id, pid] of Object.entries(via)) {
+      const e = parents[pid] && epicOf(parents[pid]);
+      if (e?.epic) epics[id] = e.epic;
+    }
+  }
+  // product: field on the epic (configuration)
+  let products = {};
+  const epicIds = [...new Set(Object.values(epics).map((e) => e.id))];
+  if (cfg.productField && epicIds.length) {
+    const found = await byIds(jira, epicIds, [cfg.productField], over);
+    products = Object.fromEntries(Object.entries(found).map(([id, is]) => [id, fieldText((is.fields || {})[cfg.productField])]));
+  }
+  return Object.fromEntries(Object.entries(issues).map(([id, is]) => {
+    const e = epics[id];
+    const f = is.fields || {};
+    return [id, {
+      key: is.key, summary: f.summary || '', project: f.project?.key, projectName: f.project?.name || '',
+      epic: e?.key || '', epicSummary: e?.summary || '', product: e ? products[e.id] || '' : '',
+    }];
+  }));
+}
+
+/** JQL for the selected people's worklogs in the period (account ids already validated by normalizeAccountIds). */
+export const worklogJql = (authors, from, to) =>
+  `worklogAuthor in (${authors.map((a) => `"${a}"`).join(',')}) AND worklogDate >= "${from}" AND worklogDate <= "${to}"`;
+
+// Selected people: JQL finds only their issues with worklogs in the period, then only those issues' worklogs.
+async function byPeople(jira, from, to, cfg, authors, over) {
+  const pick = new Set(authors);
+  const found = await searchAll(jira, worklogJql(authors, from, to), ISSUE_FIELDS, over);
+  // "started" is in the author's time zone - a day of margin each side, exact filter by date below
+  const after = Date.parse(`${from}T00:00:00Z`) - DAY_MS;
+  const before = Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS;
+  let scanned = 0;
+  const lists = await mapLimit(Object.keys(found), PARALLEL_ISSUES, async (id) => {
+    const out = [];
+    for (let startAt = 0; ;) {
+      const r = await jira('GET', `/rest/api/3/issue/${id}/worklog?startedAfter=${after}&startedBefore=${before}&startAt=${startAt}&maxResults=${WORKLOG_PAGE}&expand=properties`);
+      const page = r?.worklogs || [];
+      scanned += page.length;
+      out.push(...page.filter((w) => pick.has(w.author?.accountId) && inRange(w, from, to)).map((w) => ({ ...w, issueId: w.issueId || id })));
+      startAt += page.length;
+      if (!page.length || startAt >= (r.total ?? 0)) break;
+      if (over()) throw new Error('Loading took too long - choose a shorter range or fewer people');
+    }
+    return out;
+  });
+  const worklogs = lists.flat();
+  const ids = [...new Set(worklogs.map((w) => String(w.issueId)))];
+  return { worklogs, issues: await issuesById(jira, ids, cfg, over, found), scanned };
+}
+
+// Everyone: worklogs changed since the start of the period (minus a margin), then their values in batches of 1000.
+async function byUpdated(jira, from, to, cfg, over) {
+  const ids = [];
+  let since = sinceMs(from);
+  for (;;) {
+    const page = await jira('GET', `/rest/api/3/worklog/updated?since=${since}`);
+    ids.push(...(page.values || []).map((v) => v.worklogId));
+    if (page.lastPage || !page.values?.length) break;
+    if (over()) throw new Error('Too many worklogs changed since this date to load in one go - choose a shorter range or select people');
+    since = page.until;
+  }
+  const worklogs = [];
+  for (const batch of chunks(ids, LIST_BATCH)) {
+    const list = await jira('POST', '/rest/api/3/worklog/list?expand=properties', { ids: batch });
+    worklogs.push(...(list || []).filter((w) => inRange(w, from, to)));
+    if (over()) throw new Error('Loading took too long - choose a shorter range or select people');
+  }
+  const issues = await issuesById(jira, [...new Set(worklogs.map((w) => String(w.issueId)))], cfg, over);
+  return { worklogs, issues, scanned: ids.length };
+}
+
+/** Worklogs from..to (viewer's permissions) with issue data -> { worklogs, issues, scanned }. accountIds: null = everyone. */
+export function collectWorklogs(jira, from, to, cfg, accountIds = null, now = Date.now) {
+  const over = budget(now);
+  const authors = normalizeAccountIds(accountIds);
+  return authors ? byPeople(jira, from, to, cfg, authors, over) : byUpdated(jira, from, to, cfg, over);
+}
+
+const fail = (e) => ({ error: String(e?.message || e) });
+
+/** Timesheet: month 'YYYY-MM' + 1..3 months -> compact entries + names (grouping is done in the view). */
+export async function loadTimesheet(jira, cfg, { month, months = 1, accountIds } = {}) {
+  try {
+    const range = monthRange(month, months);
+    if (range.error) return range;
+    const c = await collectWorklogs(jira, range.from, range.to, cfg, accountIds);
+    const rows = exportRows(c.worklogs, c.issues, cfg, { from: range.from, to: range.to });
+    const names = Object.fromEntries(Object.values(c.issues).map((i) => [i.project, i.projectName]));
+    return { ...range, ...compactTimesheet(rows, names), scanned: c.scanned };
+  } catch (e) { return fail(e); }
+}
+
+/** "Download worklogs": rows of the period with field values for the .xlsx. */
+export async function loadExport(jira, cfg, { from, to, accountIds } = {}) {
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) {
+      return { error: 'Choose a valid date range' };
+    }
+    const c = await collectWorklogs(jira, from, to, cfg, accountIds);
+    return { rows: exportRows(c.worklogs, c.issues, cfg, { from, to }), fields: exportFields(cfg), scanned: c.scanned };
+  } catch (e) { return fail(e); }
+}
