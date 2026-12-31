@@ -83,9 +83,20 @@ async function matchedRules(cfg, issueId) {
   return [...matched, ...rules.filter((r) => r.jql && hits.has(r.jql)).map((r) => r.id)];
 }
 
-async function issueFields(cfg, context) {
-  const issue = context.extension?.issue;
-  if (!issue?.id) throw new Error('No issue in context');
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+/** Zgloszenie: z kontekstu (akcja / panel zgloszenia) albo - na stronie Timesheet (FRG-43) - klucz z payloadu,
+ * sprawdzony odczytem jako uzytkownik (brak dostepu = blad Jira). */
+async function issueOf(context, issueKey) {
+  const ctx = context.extension?.issue;
+  if (ctx?.id) return ctx;
+  if (typeof issueKey !== 'string' || !ISSUE_KEY.test(issueKey)) throw new Error('No issue in context');
+  const r = await jira('GET', route`/rest/api/3/issue/${issueKey}?fields=summary`);
+  return { id: r.id, key: r.key };
+}
+
+async function issueFields(cfg, context, issueKey) {
+  const issue = await issueOf(context, issueKey);
   const matched = await matchedRules(cfg, issue.id);
   return { issue, fields: fieldStates(cfg, matched), logWork: logWorkAvailable(cfg, matched) };
 }
@@ -158,13 +169,13 @@ resolver.define('saveConfig', safe(async ({ payload }) => {
 }));
 
 // --- Log work (akcja zgloszenia)
-resolver.define('getLogForm', safe(async ({ context }) => {
-  const { fields, logWork } = await issueFields(await loadConfig(context), context);
+resolver.define('getLogForm', safe(async ({ payload, context }) => {
+  const { fields, logWork } = await issueFields(await loadConfig(context), context, payload?.issueKey);
   return logWork ? { fields } : { unavailable: true };
 }));
 
 resolver.define('logWork', safe(async ({ payload, context }) => {
-  const { issue, fields, logWork } = await issueFields(await loadConfig(context), context);
+  const { issue, fields, logWork } = await issueFields(await loadConfig(context), context, payload?.issueKey);
   if (!logWork) return { error: 'Log work (with category) is not available on this issue.' };
   const r = worklogRequest(payload || {}, fields, await timeTracking());
   if (r.error) return r;

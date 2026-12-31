@@ -40,15 +40,17 @@ test('compact: entries summed per person/project/epic/issue/day, names collected
   assert.equal(c.names.issue['CRSN-10'], 'Sum CRSN-10');
 });
 
-test('grouping: default person -> project, people by name, keys sorted, totals', () => {
+test('grouping: default person -> project -> issue, people by name, keys sorted, totals', () => {
   const g = groupTimesheet(compactTimesheet(ROWS, { VS: 'Vercly Support' }), undefined);
-  assert.deepEqual(g.levels, ['person', 'project']);
+  assert.deepEqual(g.levels, ['person', 'project', 'issue']);
+  assert.equal(g.nodes[0].account, 'a');
+  assert.deepEqual(g.nodes[0].children[0].children.map((n) => [n.level, n.key]), [['issue', 'CRSN-2'], ['issue', 'CRSN-10']]);
   assert.deepEqual(g.nodes.map((n) => n.name), ['Ann', 'Zoe']);
   const ann = g.nodes[0];
   assert.equal(ann.total, 9.5 * 3600);
   assert.deepEqual(ann.days, { '2026-12-01': 4 * 3600, '2026-12-02': 5.5 * 3600 });
   assert.deepEqual(ann.children.map((n) => [n.key, n.name, n.total / 3600]), [['CRSN', '', 4], ['VS', 'Vercly Support', 5.5]]);
-  assert.deepEqual(ann.children[0].children, []);
+  assert.ok(ann.children[0].children.every((n) => n.level === 'issue' && n.children.length === 0));
   assert.deepEqual(g.dayTotals, { '2026-12-01': 6 * 3600, '2026-12-02': 5.5 * 3600 });
   assert.equal(g.total, 11.5 * 3600);
   assert.equal(g.people, 2);
@@ -75,7 +77,7 @@ test('grouping: people filter, normalization', () => {
   assert.deepEqual(g.nodes.map(hrs), [['VS', 2]]);
   assert.equal(g.total, 2 * 3600);
   assert.equal(g.people, 1);
-  assert.deepEqual(normalizeGrouping([]), ['person', 'project']);
+  assert.deepEqual(normalizeGrouping([]), ['person', 'project', 'issue']);
   assert.deepEqual(normalizeGrouping(['issue', 'bogus', 'issue', 'person']), ['issue', 'person']);
 });
 

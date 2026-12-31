@@ -1,14 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Frame, Inline, Label, SectionMessage, Select, Spinner, Stack, Text, UserPicker, useProductContext, xcss } from '@forge/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Box, Frame, Inline, Label, Modal, ModalBody, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Select, Spinner, Stack, Text,
+  UserPicker, useProductContext, xcss,
+} from '@forge/react';
 import { events, invoke, requestJira } from '@forge/bridge';
 import { FULL_WIDTH } from './layout';
 import { DEFAULT_GROUPING, LEVELS, groupTimesheet } from '../lib/timesheet';
 import { jiraClient, loadExport, loadTimesheet } from '../lib/worklog-data';
+import { LogWorkForm } from './log-work-form';
 
 // Timesheet (FRG-22): wybor miesiaca (domyslnie biezacy), 1-3 miesiace, filtr osob; siatka rysowana w Frame (static/grid).
 // FRG-33: filtr osob domyslnie = biezacy uzytkownik (szybsze pierwsze ladowanie); pusty = wszyscy.
 // FRG-38: worklogi laduje przegladarka (requestJira jako uzytkownik) - bez compute Forge i limitu 25 s; z serwera tylko konfiguracja.
 // FRG-28: grupowanie wierszy - dowolna kombinacja poziomow, kolejnosc wyboru = zagniezdzenie; liczone tutaj, bez ponownego invoke.
+// FRG-43: klikniecie dnia w wierszu zgloszenia (Frame) -> Log work (with category) w oknie; po zapisie ponowne ladowanie.
 const MONTHS = 12;   // ile miesiecy wstecz do wyboru
 const pad = (n) => String(n).padStart(2, '0');
 const monthOptions = () => {
@@ -25,9 +30,10 @@ const LEVEL_OPTIONS = LEVELS.map((l) => ({ value: l.id, label: l.label }));
 const DEFAULT_LEVELS = DEFAULT_GROUPING.map((id) => LEVEL_OPTIONS.find((o) => o.value === id));
 const PEOPLE = xcss({ minWidth: '260px' });
 const jira = jiraClient(requestJira);
+const INDEX_LAG_MS = 1500;   // nowy worklog trafia do wyszukiwania JQL z opoznieniem
 const levelLabel = (id) => LEVEL_OPTIONS.find((o) => o.value === id)?.label || id;
 
-const useGridFrame = (payload, cfg) => {
+const useGridFrame = (payload, cfg, onLog) => {
   useEffect(() => {
     if (!payload) return undefined;
     const send = () => events.emit('work-attributes-grid:data', payload);
@@ -37,8 +43,9 @@ const useGridFrame = (payload, cfg) => {
       const r = await loadExport(jira, cfg, { from, to, accountIds: payload.selected });
       events.emit('work-attributes-grid:rows', r.error ? { error: r.error } : { rows: r.rows, fields: r.fields });
     });
+    const lg = events.on('work-attributes-grid:log', ({ issueKey, date } = {}) => issueKey && onLog({ issueKey, date }));
     send();
-    return () => { sub.then((s) => s.unsubscribe()); ex.then((s) => s.unsubscribe()); };
+    return () => { [sub, ex, lg].forEach((p) => p.then((s) => s.unsubscribe())); };
   }, [payload, cfg]);
 };
 
@@ -58,6 +65,9 @@ export const Timesheet = () => {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [logging, setLogging] = useState(null);   // { issueKey, date } - okno Log work
+  const [reload, setReload] = useState(0);
+  const reloaded = useRef(0);   // odswiezenie po Log work - bez spinnera, siatka (i zwiniete wiersze) zostaje
 
   useEffect(() => {
     invoke('getReportConfig')
@@ -68,7 +78,9 @@ export const Timesheet = () => {
   useEffect(() => {
     if (people === null || !cfg) return undefined;
     let live = true;
-    setBusy(true);
+    const quiet = reload !== reloaded.current;
+    reloaded.current = reload;
+    if (!quiet) setBusy(true);
     setError(null);
     loadTimesheet(jira, cfg, { month: month.value, months: span.value, accountIds: people })
       .then((r) => {
@@ -77,7 +89,7 @@ export const Timesheet = () => {
         if (r.error) { setError(r.error); setData(null); } else setData(r);
       });
     return () => { live = false; };
-  }, [month, span, peopleKey, cfg]);
+  }, [month, span, peopleKey, cfg, reload]);
 
   const shown = useMemo(() => {
     if (!data) return null;
@@ -85,10 +97,10 @@ export const Timesheet = () => {
     const g = groupTimesheet(data, grouping.map((o) => o.value), selected);
     return {
       from: data.from, to: data.to, days: data.days, ...g, levelLabels: g.levels.map(levelLabel),
-      today: new Date().toISOString().slice(0, 10), selected,
+      today: new Date().toISOString().slice(0, 10), selected, me: context?.accountId || '',
     };
-  }, [data, peopleKey, grouping]);
-  useGridFrame(shown, cfg);
+  }, [data, peopleKey, grouping, context?.accountId]);
+  useGridFrame(shown, cfg, setLogging);
 
   return (
     <Stack space="space.200">
@@ -118,6 +130,17 @@ export const Timesheet = () => {
             : <SectionMessage appearance="information"><Text>No worklogs in this period.</Text></SectionMessage>}
         </Stack>
       )}
+      <ModalTransition>
+        {logging && (
+          <Modal onClose={() => setLogging(null)}>
+            <ModalHeader><ModalTitle>{`Log work - ${logging.issueKey}`}</ModalTitle></ModalHeader>
+            <ModalBody>
+              <LogWorkForm issueKey={logging.issueKey} initialDate={logging.date} initialTime="09:00"
+                onDone={() => { setLogging(null); setTimeout(() => setReload((n) => n + 1), INDEX_LAG_MS); }} onCancel={() => setLogging(null)} />
+            </ModalBody>
+          </Modal>
+        )}
+      </ModalTransition>
     </Stack>
   );
 };
