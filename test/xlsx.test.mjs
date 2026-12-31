@@ -63,3 +63,26 @@ test('worklog sheet: epic list columns (FRG-44) after Epic summary', () => {
   assert.deepEqual(s.rows[0].slice(5, 9), ['Epic', 'Epic summary', 'Product (epic)', 'Hours']);
   assert.equal(s.rows[1][7], 'Vercly Core');
 });
+
+test('timesheet sheet: epic list columns (FRG-44) on issue/epic rows and rows below them', async () => {
+  const { compactTimesheet, groupTimesheet } = await import('../src/lib/timesheet.js');
+  const rows = [
+    { accountId: 'a', author: 'Ann', project: 'VS', epic: 'VS-1', epicSummary: 'E', issue: 'VS-2', summary: 'S2', date: '2026-12-01', seconds: 3600,
+      epicValues: { produkt: 'Vercly Core', klient: 'ORLEN Oil' } },
+    { accountId: 'a', author: 'Ann', project: 'VS', epic: '', issue: 'VS-9', summary: 'S9', date: '2026-12-01', seconds: 1800, epicValues: {} },
+  ];
+  const cols = [{ id: 'produkt', label: 'Produkt (epic)' }, { id: 'klient', label: 'Klient/Branża (epic)' }];
+  const days = ['2026-12-01'];
+  const g = groupTimesheet(compactTimesheet(rows), ['person', 'project', 'issue']);
+  const s = timesheetSheet({ days, ...g, levelLabels: ['Person', 'Project', 'Issue'], epicColumns: cols });
+  assert.deepEqual(s.rows[0], ['Person', 'Project', 'Issue', 'Produkt (epic)', 'Klient/Branża (epic)', '2026-12-01', 'Total']);
+  assert.deepEqual(s.rows.find((r) => r[2] === 'VS-2 S2').slice(3, 5), ['Vercly Core', 'ORLEN Oil']);
+  assert.deepEqual(s.rows.find((r) => r[2] === 'VS-9 S9').slice(3, 5), ['', '']);
+  assert.deepEqual(s.rows[1].slice(3, 5), ['', '']);   // wiersz osoby - bez wartosci
+  // epik nad osoba: wartosc dziedziczona w wierszach pod epikiem
+  const g2 = groupTimesheet(compactTimesheet(rows), ['epic', 'person']);
+  const s2 = timesheetSheet({ days, ...g2, levelLabels: ['Epic', 'Person'], epicColumns: cols });
+  assert.deepEqual(s2.rows.find((r) => r[0] === 'VS-1 E' && r[1] === 'Ann').slice(2, 4), ['Vercly Core', 'ORLEN Oil']);
+  // bez pol Jira - arkusz jak dotad
+  assert.deepEqual(timesheetSheet({ days, ...g, levelLabels: ['Person', 'Project', 'Issue'] }).rows[0], ['Person', 'Project', 'Issue', '2026-12-01', 'Total']);
+});

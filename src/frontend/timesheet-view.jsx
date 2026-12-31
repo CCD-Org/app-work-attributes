@@ -6,6 +6,7 @@ import {
 import { events, invoke, requestJira } from '@forge/bridge';
 import { FULL_WIDTH } from './layout';
 import { DEFAULT_GROUPING, LEVELS, groupTimesheet } from '../lib/timesheet';
+import { linkedFields } from '../lib/attributes';
 import { jiraClient, loadExport, loadTimesheet } from '../lib/worklog-data';
 import { LogWorkForm } from './log-work-form';
 
@@ -98,8 +99,10 @@ export const Timesheet = () => {
     return {
       from: data.from, to: data.to, days: data.days, ...g, levelLabels: g.levels.map(levelLabel),
       today: new Date().toISOString().slice(0, 10), selected, me: context?.accountId || '',
+      // FRG-44: kolumny pol Jira list z epika w arkuszu Timesheet
+      epicColumns: cfg ? linkedFields(cfg).map((l) => ({ id: l.id, label: `${l.label} (epic)` })) : [],
     };
-  }, [data, peopleKey, grouping, context?.accountId]);
+  }, [data, peopleKey, grouping, context?.accountId, cfg]);
   useGridFrame(shown, cfg, setLogging);
 
   return (

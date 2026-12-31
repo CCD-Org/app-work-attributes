@@ -44,7 +44,7 @@ export function normalizeGrouping(levels) {
  * na zgloszeniu pod nim albo na podzadaniu (epicOf). */
 export function compactTimesheet(rows, projectNames = {}) {
   const sums = new Map();
-  const names = { person: {}, project: {}, epic: {}, issue: {} };
+  const names = { person: {}, project: {}, epic: {}, issue: {}, epicValues: {} };   // epicValues: klucz epika -> { lista: etykieta } (FRG-44)
   for (const r of rows) {
     if (!r.seconds) continue;
     const e = { a: r.accountId || r.author || '', p: r.project || '', e: r.epic || '', i: r.issue || '', d: r.date };
@@ -55,6 +55,7 @@ export function compactTimesheet(rows, projectNames = {}) {
     if (e.p) names.project[e.p] = projectNames[e.p] || names.project[e.p] || '';
     if (e.e) names.epic[e.e] = r.epicSummary || names.epic[e.e] || '';
     if (e.i) names.issue[e.i] = r.summary || names.issue[e.i] || '';
+    if (e.e && r.epicValues && Object.keys(r.epicValues).length) names.epicValues[e.e] = r.epicValues;
   }
   return { entries: [...sums.values()], names };
 }
@@ -88,6 +89,8 @@ export function groupTimesheet({ entries, names } = {}, levels, accountIds = nul
         const name = person ? names?.person?.[key] || NONE.person : (key ? names?.[level]?.[key] || '' : NONE[level]);
         child = { id: `${node.id || ''}/${level}:${key}`, level, key: person ? '' : key, name, total: 0, days: {}, children: new Map() };
         if (person) child.account = key;   // FRG-43: logowanie z siatki tylko we wlasnych wierszach
+        // FRG-44: wartosci pol Jira list z epika - na wierszach zgloszenia i epika (do arkusza Timesheet)
+        if ((level === 'issue' || level === 'epic') && names?.epicValues?.[en.e]) child.epicValues = names.epicValues[en.e];
         node.children.set(key, child);
       }
       add(child.days, en.d, en.s); child.total += en.s;

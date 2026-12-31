@@ -3,23 +3,26 @@ const h = (s) => Math.round((s / 3600) * 100) / 100;
 const label = (n) => (n.key ? (n.name ? `${n.key} ${n.name}` : n.key) : n.name);
 
 /** Siatka jak na ekranie: kolumna na kazdy poziom grupowania (wypelnione tez poziomy nadrzedne - filtr w Excelu),
- * wiersze grup pogrubione; kolumny dni; wiersz Total. */
-export function timesheetSheet({ days, nodes, dayTotals, total, levelLabels }) {
+ * wiersze grup pogrubione; kolumny dni; wiersz Total. epicColumns (FRG-44): wartosci pol Jira list z epika - wypelnione
+ * w wierszu zgloszenia / epika i w wierszach pod nim. */
+export function timesheetSheet({ days, nodes, dayTotals, total, levelLabels, epicColumns = [] }) {
   const levels = levelLabels && levelLabels.length ? levelLabels : ['Row'];
-  const rows = [[...levels, ...days, 'Total']];
+  const cols = epicColumns || [];
+  const rows = [[...levels, ...cols.map((c) => c.label), ...days, 'Total']];
   const bold = [];
   const cells = (map) => days.map((d) => (map[d] ? h(map[d]) : ''));
-  const walk = (list, path) => {
+  const walk = (list, path, inherited) => {
     for (const n of list) {
       const p = [...path, label(n)];
+      const ev = n.epicValues || inherited;
       if (n.children && n.children.length) bold.push(rows.length);
-      rows.push([...p, ...levels.slice(p.length).map(() => ''), ...cells(n.days), h(n.total)]);
-      if (n.children && n.children.length) walk(n.children, p);
+      rows.push([...p, ...levels.slice(p.length).map(() => ''), ...cols.map((c) => ev?.[c.id] || ''), ...cells(n.days), h(n.total)]);
+      if (n.children && n.children.length) walk(n.children, p, ev);
     }
   };
-  walk(nodes || [], []);
+  walk(nodes || [], [], null);
   bold.push(rows.length);
-  rows.push(['Total', ...levels.slice(1).map(() => ''), ...cells(dayTotals), h(total)]);
+  rows.push(['Total', ...levels.slice(1).map(() => ''), ...cols.map(() => ''), ...cells(dayTotals), h(total)]);
   return { name: 'Timesheet', rows, bold };
 }
 

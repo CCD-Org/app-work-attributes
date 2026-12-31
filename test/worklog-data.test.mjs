@@ -78,6 +78,7 @@ test('loadTimesheet / loadExport shapes and errors', async () => {
   const x = await loadExport(jira, CFG, { from: '2026-12-01', to: '2026-12-31', accountIds: ['me'] });
   assert.equal(x.rows.length, 1);
   assert.equal(x.rows[0].issue, 'P-2');
+  assert.deepEqual(x.epicColumns, [{ id: 'produkt', label: 'Product (epic)' }]);   // FRG-44: kolumna do pliku worklogow
   assert.match((await loadExport(jira, CFG, { from: '2026-12-31', to: '2026-12-01' })).error, /valid date range/);
   assert.match((await loadTimesheet(jira, CFG, { month: 'bad' })).error, /./);
 });
