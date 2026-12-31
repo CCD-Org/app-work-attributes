@@ -150,7 +150,8 @@ const LogWorkRules = ({ rules, admin, onChange }) => {
 // FRG-44: pole Jira listy - tworzone tutaj; ekrany i "wymagane" w Jira; wartosc na epiku = domyslna w Log work
 const JiraField = ({ field, admin, existing, onCreate, busy }) => {
   const linked = field.jiraField;
-  const alive = linked && existing && existing[linked.id] !== undefined;
+  // existing === null: brak uprawnien do sprawdzenia (nie-administrator) - pole uznane za istniejace
+  const alive = linked && (existing === null || existing[linked.id] !== undefined);
   return (
     <Stack space="space.100">
       <Heading as="h5">Jira field</Heading>
@@ -158,7 +159,7 @@ const JiraField = ({ field, admin, existing, onCreate, busy }) => {
         <Stack space="space.050">
           <Inline space="space.100" alignBlock="center">
             <Lozenge appearance="success">Created</Lozenge>
-            <Text>{`${existing[linked.id]} (${linked.id})`}</Text>
+            <Text>{`${existing?.[linked.id] || linked.name} (${linked.id})`}</Text>
           </Inline>
           <Text>Its options are this list's options. Add it to screens (e.g. the Epic screens) and make it required in Jira's field configuration, like any field. When an issue's epic has it filled in, Log work (with category) starts with that value.</Text>
         </Stack>
@@ -210,7 +211,7 @@ const App = () => {
     invoke('getConfig').then((r) => {
       if (r.error) return setMsg({ type: 'error', text: r.error });
       setSaved(r.config); setDraft(r.config); setAdmin(r.admin); setJobs(r.jobs || []);
-      invoke('getJiraFields').then((f) => (f.error ? setMsg({ type: 'error', text: f.error }) : setExisting(f.existing || {})));
+      invoke('getJiraFields').then((f) => (f.error ? setMsg({ type: 'error', text: f.error }) : setExisting(f.existing === undefined ? {} : f.existing)));
       return null;
     });
   }, []);
