@@ -28,7 +28,7 @@ export const LEVELS = [
   { id: 'epic', label: 'Epic' },
   { id: 'issue', label: 'Issue' },
 ];
-export const DEFAULT_GROUPING = ['person', 'project'];
+export const DEFAULT_GROUPING = ['person', 'project', 'issue'];   // FRG-43
 const NONE = { person: 'Unknown', project: 'No project', epic: 'No epic', issue: 'No issue' };
 const FIELD = { person: 'a', project: 'p', epic: 'e', issue: 'i' };
 
@@ -87,6 +87,7 @@ export function groupTimesheet({ entries, names } = {}, levels, accountIds = nul
         const person = level === 'person';
         const name = person ? names?.person?.[key] || NONE.person : (key ? names?.[level]?.[key] || '' : NONE[level]);
         child = { id: `${node.id || ''}/${level}:${key}`, level, key: person ? '' : key, name, total: 0, days: {}, children: new Map() };
+        if (person) child.account = key;   // FRG-43: logowanie z siatki tylko we wlasnych wierszach
         node.children.set(key, child);
       }
       add(child.days, en.d, en.s); child.total += en.s;

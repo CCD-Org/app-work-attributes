@@ -1,6 +1,7 @@
 // Siatka Timesheet (FRG-22, FRG-28): drzewo wierszy wg wybranego grupowania, kolumny = dni, suma wiersza i dnia.
 // Dane z timesheet.jsx przez events (@forge/bridge); renderowanie zwyklym DOM.
-import { events, view } from '@forge/bridge';
+// FRG-43: dzien w wierszu zgloszenia -> Log work (okno w timesheet-view); klucz zgloszenia / epika otwiera je w nowej karcie.
+import { events, router, view } from '@forge/bridge';
 import { timesheetSheet, worklogSheet } from './sheets';
 import { xlsx } from './xlsx';
 
@@ -36,21 +37,38 @@ function save(bytes, name) {
 }
 const period = (d) => (d.from.slice(0, 7) === d.to.slice(0, 7) ? d.from.slice(0, 7) : `${d.from.slice(0, 7)}_${d.to.slice(0, 7)}`);
 
-function cells(tr, days, values, today, label) {
+/** Komorki dni; logKey = klucz zgloszenia, gdy w wierszu mozna logowac (komorka = przycisk Log work). */
+function cells(tr, days, values, today, label, logKey = '') {
   for (const d of days) {
     const info = dayInfo(d);
     const s = values[d] || 0;
-    const td = el('td', { class: `num${info.weekend ? ' weekend' : ''}${d === today ? ' today' : ''}`, text: fmt(s) });
+    const td = el('td', { class: `num${info.weekend ? ' weekend' : ''}${d === today ? ' today' : ''}`, text: logKey ? '' : fmt(s) });
     if (s) td.title = `${label} - ${d}: ${fmt(s)} h`;
+    if (logKey) {
+      const what = `Log work on ${logKey}, ${d}`;
+      const btn = el('button', { class: 'log', type: 'button', 'aria-label': s ? `${fmt(s)} h. ${what}` : what, text: fmt(s) });
+      btn.title = s ? `${fmt(s)} h - click to log more` : what;
+      btn.addEventListener('click', () => events.emit('work-attributes-grid:log', { issueKey: logKey, date: d }));
+      td.classList.add('loggable');
+      td.append(btn);
+    }
     tr.append(td);
   }
+}
+
+const ISSUE_LEVELS = new Set(['issue', 'epic']);
+/** Klucz zgloszenia jako link - router.open otwiera strone Jira w nowej karcie. */
+function keyLink(key) {
+  const a = el('a', { class: 'key', href: `/browse/${encodeURIComponent(key)}`, target: '_blank', rel: 'noopener', text: key, title: `Open ${key} in a new tab` });
+  a.addEventListener('click', (e) => { e.preventDefault(); router.open(`/browse/${encodeURIComponent(key)}`); });
+  return a;
 }
 
 const label = (n) => (n.key ? (n.name ? `${n.key} ${n.name}` : n.key) : n.name);
 
 /** Wiersz wezla drzewa i (rekurencyjnie) jego dzieci; depth = wciecie; wezly z dziecmi maja przelacznik zwijania. */
-function addRows(body, nodes, data, depth, path, hidden) {
-  const { days, today } = data;
+function addRows(body, nodes, data, depth, path, hidden, account = null) {
+  const { days, today, me } = data;
   for (const n of nodes) {
     const kids = n.children && n.children.length > 0;
     const open = !collapsed.has(n.id);
@@ -62,13 +80,17 @@ function addRows(body, nodes, data, depth, path, hidden) {
       btn.addEventListener('click', () => { if (collapsed.has(n.id)) collapsed.delete(n.id); else collapsed.add(n.id); render(data); });
       th.append(btn);
     } else th.append(el('span', { class: 'toggle' }));
-    if (n.key) th.append(el('span', { class: 'key', text: n.key }), document.createTextNode(n.name || ''));
+    const who = n.level === 'person' ? n.account : account;
+    if (n.key && ISSUE_LEVELS.has(n.level)) th.append(keyLink(n.key), document.createTextNode(n.name || ''));
+    else if (n.key) th.append(el('span', { class: 'key', text: n.key }), document.createTextNode(n.name || ''));
     else th.append(document.createTextNode(n.name));
     const tr = el('tr', { class: `level-${Math.min(depth, 3)} ${kids ? 'group' : 'leaf'}${hidden ? ' hidden' : ''}` }, th);
-    cells(tr, days, n.days, today, title);
+    // logowanie jako biezacy uzytkownik: tylko wiersz zgloszenia we wlasnej galezi (albo bez poziomu Person nad nim)
+    const loggable = n.level === 'issue' && n.key && me && (who === null || who === me);
+    cells(tr, days, n.days, today, title, loggable ? n.key : '');
     tr.append(el('td', { class: 'num total', text: fmt(n.total) }));
     body.append(tr);
-    if (kids) addRows(body, n.children, data, depth + 1, [...path, text], hidden || !open);
+    if (kids) addRows(body, n.children, data, depth + 1, [...path, text], hidden || !open, who);
   }
 }
 
