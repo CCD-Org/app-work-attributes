@@ -51,6 +51,40 @@ modules:
         function: resolver
       render: native
       layout: basic
+  jira:customFieldType:
+    # FRG-44: pole Jira listy (np. Klient/Branza, Product na epiku) - tworzone z ustawien aplikacji, opcje = opcje listy;
+    # ekrany i "wymagane" ustawia sie w Jira. Wartosc { id, label }; JQL: "Pole" ~ "tekst" albo "Pole".Name = "...".
+    # Typu danych nie wolno zmieniac, gdy pola maja wartosci.
+    - key: work-attribute-list
+      name: Work attribute list
+      description: Options from a list in Work attributes settings. On an epic, it prefills Log work (with category).
+      type: object
+      schema:
+        properties:
+          id:
+            type: string
+            searchAlias: OptionId
+          label:
+            type: string
+            searchAlias: Name
+        required:
+          - id
+          - label
+      view:
+        formatter:
+          expression: "value.label"
+          export: true
+        experience:
+          - issue-view
+      edit:
+        resource: list-field-edit
+        render: native
+        experience:
+          - issue-view
+          - issue-create
+          - issue-transition
+      resolver:
+        function: resolver
   consumer:
     # usuwanie pola razem z historia (FRG-14): czyszczenie wartosci pola ze wszystkich worklogow w tle
     - key: delete-field-history-consumer
@@ -71,6 +105,8 @@ resources:
     path: src/frontend/admin.jsx
   - key: export
     path: src/frontend/export.jsx
+  - key: list-field-edit
+    path: src/frontend/list-field-edit.jsx
   - key: grid
     # siatka Timesheet (FRG-22) - statyczna aplikacja w Frame, budowana przez npm run build
     path: static/grid/build
@@ -86,3 +122,5 @@ permissions:
     - write:jira-work
     - read:jira-user
     - storage:app
+    # FRG-44: tworzenie pol Jira list z ustawien aplikacji (POST /rest/api/3/field, kontekst, zmiana nazwy)
+    - manage:jira-configuration

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collectWorklogs, jiraClient, loadExport, loadTimesheet, worklogJql } from '../src/lib/worklog-data.js';
 
-const CFG = { version: 3, fields: [], productField: 'customfield_9' };
+const CFG = { version: 3, fields: [{ id: 'produkt', label: 'Product', active: true, options: [{ id: 'a', label: 'Prod A', active: true }], rules: [], jiraField: { id: 'customfield_9', name: 'Product' } }] };
 const issue = (id, key, extra = {}) => ({ id, key, fields: { summary: `S ${key}`, project: { key: 'P', name: 'Proj' }, issuetype: { subtask: false, hierarchyLevel: 0 }, ...extra } });
 const EPIC = { id: '900', key: 'P-900', fields: { summary: 'Epic', issuetype: { hierarchyLevel: 1 } } };
 const wl = (id, issueId, account, started, s = 3600) => ({ id, issueId, author: { accountId: account, displayName: account.toUpperCase() }, started, timeSpentSeconds: s });
@@ -29,7 +29,7 @@ test('selected people: JQL + issue worklogs only; others and out-of-range droppe
     'POST /rest/api/3/search/jql': (body) => {
       jqls.push(body.jql);
       if (body.jql.startsWith('worklogAuthor')) return { issues: [issue('1', 'P-1', { parent: { id: '900', key: 'P-900', fields: { summary: 'Epic', issuetype: { hierarchyLevel: 1 } } } }), issue('2', 'P-2')] };
-      if (body.jql === 'id in (900)') return { issues: [{ id: '900', fields: { customfield_9: { value: 'Prod A' } } }] };
+      if (body.jql === 'id in (900)') return { issues: [{ id: '900', fields: { customfield_9: { id: 'a', label: 'old name' } } }] };
       throw new Error(body.jql);
     },
     'GET /rest/api/3/issue/1/worklog': { total: 3, worklogs: [wl('10', '1', 'me', '2026-12-03T10:00:00.000+0100'), wl('11', '1', 'other', '2026-12-03T10:00:00.000+0100'), wl('12', '1', 'me', '2026-11-30T23:00:00.000+0100')] },
@@ -39,7 +39,7 @@ test('selected people: JQL + issue worklogs only; others and out-of-range droppe
   assert.deepEqual(c.worklogs.map((w) => w.id).sort(), ['10', '20']);
   assert.equal(c.scanned, 4);
   assert.equal(c.issues['1'].epic, 'P-900');
-  assert.equal(c.issues['1'].product, 'Prod A');
+  assert.deepEqual(c.issues['1'].epicValues, { produkt: 'Prod A' });
   assert.equal(c.issues['2'].epic, '');
   assert.ok(!calls.some((x) => x.includes('/worklog/updated')), calls.join('\n'));
   // issues from the JQL are reused - no "id in (1,2)" lookup
@@ -78,6 +78,7 @@ test('loadTimesheet / loadExport shapes and errors', async () => {
   const x = await loadExport(jira, CFG, { from: '2026-12-01', to: '2026-12-31', accountIds: ['me'] });
   assert.equal(x.rows.length, 1);
   assert.equal(x.rows[0].issue, 'P-2');
+  assert.deepEqual(x.epicColumns, [{ id: 'produkt', label: 'Product (epic)' }]);   // FRG-44: kolumna do pliku worklogow
   assert.match((await loadExport(jira, CFG, { from: '2026-12-31', to: '2026-12-01' })).error, /valid date range/);
   assert.match((await loadTimesheet(jira, CFG, { month: 'bad' })).error, /./);
 });

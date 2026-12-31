@@ -1,13 +1,15 @@
 // Logika atrybutow pracy (bez zaleznosci od Forge - testowana przez node --test).
 // Konfiguracja calej instancji (Forge storage): pola wyboru (np. Firma, Branza), kazde z wlasna lista opcji,
-// w kazdym polu reguly JQL (na ktorych zgloszeniach pole jest opcjonalne / wymagane) i pole "produkt" na epiku. Wartosci worklogu: wlasciwosc PROPERTY_KEY.
+// w kazdym polu reguly JQL (na ktorych zgloszeniach pole jest opcjonalne / wymagane). Wartosci worklogu: wlasciwosc PROPERTY_KEY.
+// FRG-44: pole moze miec wlasne pole Jira typu aplikacji (jiraField, np. Klient/Branza, Product na epiku) z tymi samymi opcjami;
+// wartosc z epika = domyslna wartosc w Log work. Dawne ustawienie productField (dowolne pole Jira) zastapione.
 
 export const PROPERTY_KEY = 'work-attributes';   // { <id pola>: { id, label } }
 export const LEGACY_KEY = 'work-attribute';      // v1: { id, label } jednego atrybutu
 export const LEGACY_FIELD = 'attribute';
 export const NONE = '(none)';
 export const STATES = ['optional', 'required'];
-export const DEFAULT_CONFIG = { version: 3, fields: [], productField: '' };
+export const DEFAULT_CONFIG = { version: 3, fields: [] };
 
 /** Etykieta -> id (slug), unikalne wzgledem istniejacych. Id sie nie zmienia przy zmianie nazwy. */
 export function slugId(label, taken = []) {
@@ -24,11 +26,13 @@ export function slugId(label, taken = []) {
  * v2 (reguly wspolne: JQL + stan kazdego pola) -> kazda regula trafia do pol, dla ktorych miala stan. */
 export function migrate(cfg) {
   if (!cfg) return structuredClone(DEFAULT_CONFIG);
-  if (cfg.version === 3) return { ...structuredClone(DEFAULT_CONFIG), ...cfg };
+  if (cfg.version === 3) {
+    const { productField, ...rest } = cfg;   // FRG-44: ustawienie usuniete
+    return { ...structuredClone(DEFAULT_CONFIG), ...rest };
+  }
   if (cfg.version === 2) {
     return {
       version: 3,
-      productField: cfg.productField || '',
       fields: (cfg.fields || []).map((f) => ({
         ...f,
         rules: (cfg.rules || []).filter((r) => STATES.includes(r.states?.[f.id]))
@@ -39,7 +43,6 @@ export function migrate(cfg) {
   const options = cfg.options || [];
   return {
     version: 3,
-    productField: '',
     fields: options.length ? [{
       id: LEGACY_FIELD, label: 'Work attribute', active: true, options,
       rules: [{ id: 'all', jql: '', state: cfg.required === false ? 'optional' : 'required' }],
@@ -99,7 +102,9 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
     if (o.error) return o;
     const r = validateRules({ ...f, label }, o.options);
     if (r.error) return r;
-    fields.push({ id, label, active: f.active !== false, options: o.options, rules: r.rules });
+    // pole Jira (FRG-44) ustawia tylko serwer (linkJiraField) - nie przychodzi z przegladarki
+    const jiraField = previous.fields.find((x) => x.id === id)?.jiraField;
+    fields.push({ id, label, active: f.active !== false, options: o.options, rules: r.rules, ...(jiraField ? { jiraField } : {}) });
   }
   for (const old of previous.fields) {   // pole tez sie wylacza, nie usuwa (historia eksportu)
     if (!fields.some((f) => f.id === old.id)) fields.push({ ...old, active: false });
@@ -111,13 +116,11 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
     if (jql.length > 2000) return { error: `Log work availability, rule ${i + 1}: JQL too long` };
     logWorkRules.push({ id: r.id || `lw-r${Date.now().toString(36)}${i}`, jql });
   }
-  const productField = String(input?.productField || '').trim();
-  if (productField && !/^(customfield_\d+|[a-z][a-zA-Z]*)$/.test(productField)) return { error: `Invalid product field id: ${productField}` };
   // seeds: znacznik jednorazowych migracji danych (applySeed) - przechodzi przez zapis, zeby seed nie wrocil
   const seeds = previous.seeds?.length ? { seeds: previous.seeds } : {};
   const gone = deleted.length ? { deletedFields: deleted } : {};
   const lw = logWorkRules.length ? { logWorkRules } : {};
-  return { config: { version: 3, fields, productField, ...seeds, ...gone, ...lw } };
+  return { config: { version: 3, fields, ...seeds, ...gone, ...lw } };
 }
 
 /** Jednorazowe wgranie pol (np. slownikow) do konfiguracji: pola seeda zastepuja biezace o tym samym id, pozostale pola
@@ -126,7 +129,7 @@ export function validateConfig(input, previousRaw = DEFAULT_CONFIG) {
 export function applySeed(raw, seedId, seedFields) {
   const cfg = migrate(raw);
   if ((cfg.seeds || []).includes(seedId)) return { config: cfg, changed: false };
-  const r = validateConfig({ fields: seedFields, productField: cfg.productField }, raw);
+  const r = validateConfig({ fields: seedFields, logWorkRules: cfg.logWorkRules }, raw);
   if (r.error) return r;
   return { config: { ...r.config, seeds: [...(cfg.seeds || []), seedId] }, changed: true };
 }
@@ -267,6 +270,50 @@ export function epicOf(issue) {
 }
 
 
+// --- pola Jira list (FRG-44)
+export const FIELD_TYPE_KEY = 'work-attribute-list';   // modul jira:customFieldType w manifest.yml
+const CF_ID = /^customfield_\d+$/;
+
+/** Konfiguracja z polem Jira przypietym do listy (po utworzeniu pola przez resolver). */
+export function linkJiraField(cfg, fieldId, jiraField) {
+  if (!CF_ID.test(jiraField?.id || '')) throw new Error('Invalid Jira field id');
+  return { ...cfg, fields: cfg.fields.map((f) => (f.id === fieldId ? { ...f, jiraField: { id: jiraField.id, name: String(jiraField.name || f.label) } } : f)) };
+}
+
+/** Listy z polem Jira: [{ id, label, jiraField }] (takze wylaczone - historia eksportu). */
+export const linkedFields = (cfg) => cfg.fields.filter((f) => CF_ID.test(f.jiraField?.id || ''))
+  .map((f) => ({ id: f.id, label: f.label, jiraField: f.jiraField.id, active: f.active !== false }));
+
+/** Lista po id pola Jira. */
+export const listOfJiraField = (cfg, jiraFieldId) => cfg.fields.find((f) => f.jiraField?.id === jiraFieldId) || null;
+
+/** Wartosc pola Jira listy ({ id, label }) -> aktualna etykieta (po id, zmiana nazwy opcji), inaczej zapisana. */
+export function listValueLabel(cfg, listId, value) {
+  if (!value?.id) return '';
+  const opt = cfg.fields.find((f) => f.id === listId)?.options.find((o) => o.id === value.id);
+  return opt ? opt.label : String(value.label || value.id);
+}
+
+/** Pola epika (fields z GET issue) -> wartosci list z polem Jira: { <id listy>: { id, label } }. */
+export function epicValues(cfg, epicFields) {
+  const out = {};
+  for (const l of linkedFields(cfg)) {
+    const v = epicFields?.[l.jiraField];
+    if (v?.id) out[l.id] = { id: v.id, label: listValueLabel(cfg, l.id, v) };
+  }
+  return out;
+}
+
+/** Domyslne wartosci Log work (FRG-44): wartosc z epika, gdy pole jest w formularzu i opcja jest aktywna. -> { <pole>: <id opcji> } */
+export function epicDefaults(formFields, values) {
+  const out = {};
+  for (const f of formFields) {
+    const v = values?.[f.id];
+    if (v?.id && f.options.some((o) => o.id === v.id)) out[f.id] = v.id;
+  }
+  return out;
+}
+
 /** Pola w eksporcie: wszystkie skonfigurowane (takze wylaczone - historia). */
 export function exportFields(cfg) {
   return cfg.fields.map((f) => ({ id: f.id, label: f.active ? f.label : `${f.label} (inactive)` }));
@@ -297,7 +344,7 @@ export function inRange(w, from, to) {
   return (!from || d >= from) && (!to || d <= to);
 }
 
-/** Worklogi + zgloszenia { id: { key, summary, project, epic, epicSummary, product } } -> wiersze eksportu po filtrach.
+/** Worklogi + zgloszenia { id: { key, summary, project, epic, epicSummary, epicValues } } -> wiersze eksportu po filtrach.
  * filtr wartosci: fieldId + valueId ('none' = brak wartosci w tym polu). */
 export function exportRows(worklogs, issues, cfg, { from, to, project, fieldId, valueId } = {}) {
   return worklogs.filter((w) => inRange(w, from, to))
@@ -307,7 +354,7 @@ export function exportRows(worklogs, issues, cfg, { from, to, project, fieldId, 
     .map(({ w, v, issue }) => ({
       date: dayOf(w), started: w.started, accountId: w.author?.accountId || '', author: w.author?.displayName || '',
       issue: issue.key, summary: issue.summary, project: issue.project,
-      epic: issue.epic || '', epicSummary: issue.epicSummary || '', product: issue.product || '',
+      epic: issue.epic || '', epicSummary: issue.epicSummary || '', epicValues: issue.epicValues || {},
       values: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.label])),
       seconds: w.timeSpentSeconds || 0, comment: adfText(w.comment),
     }))
