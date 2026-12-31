@@ -1,7 +1,7 @@
 // FRG-38: worklogs + issues for the Timesheet and its .xlsx download. Runs in the browser (requestJira from @forge/bridge,
 // as the viewer - same permissions as before with asUser), so it costs no Forge compute and has no 25 s limit.
 // The Jira client is injected: jira(method, path, body) -> JSON (frontend: bridge, tests: fake).
-import { ISSUE_BATCH, LIST_BATCH, chunks, epicOf, epicValues, exportFields, exportRows, inRange, linkedFields, sinceMs } from './attributes.js';
+import { ISSUE_BATCH, LIST_BATCH, adfText, chunks, dayOf, epicOf, epicValues, exportFields, exportRows, formatDuration, inRange, linkedFields, sinceMs, valuesOf } from './attributes.js';
 import { compactTimesheet, monthRange, normalizeAccountIds } from './timesheet.js';
 
 export const TIME_BUDGET_MS = 120000;
@@ -191,5 +191,43 @@ export async function loadExport(jira, cfg, { from, to, accountIds } = {}) {
     const c = await collectWorklogs(jira, from, to, cfg, accountIds);
     const epicColumns = linkedFields(cfg).map((l) => ({ id: l.id, label: `${l.label} (epic)` }));
     return { rows: exportRows(c.worklogs, c.issues, cfg, { from, to }), fields: exportFields(cfg), epicColumns, scanned: c.scanned };
+  } catch (e) { return fail(e); }
+}
+
+// --- FRG-45: worklogi jednego zgloszenia z jednego dnia (okno komorki siatki) i ich usuwanie
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Worklogi zgloszenia z dnia (data worklogu, jak w siatce): [{ id, accountId, author, started, time, values, comment }]. */
+export async function dayWorklogs(jira, cfg, issueKey, date) {
+  try {
+    if (!ISSUE_KEY.test(issueKey || '') || !DAY.test(date || '')) return { error: 'Invalid issue or day' };
+    // "started" w strefie autora - dzien zapasu z kazdej strony, dokladny filtr po dacie ponizej
+    const after = Date.parse(`${date}T00:00:00Z`) - DAY_MS;
+    const before = Date.parse(`${date}T00:00:00Z`) + 2 * DAY_MS;
+    const out = [];
+    for (let startAt = 0; ;) {
+      const r = await jira('GET', `/rest/api/3/issue/${issueKey}/worklog?startedAfter=${after}&startedBefore=${before}&startAt=${startAt}&maxResults=${WORKLOG_PAGE}&expand=properties`);
+      const page = r?.worklogs || [];
+      out.push(...page.filter((w) => dayOf(w) === date));
+      startAt += page.length;
+      if (!page.length || startAt >= (r.total ?? 0)) break;
+    }
+    return {
+      worklogs: out.map((w) => ({
+        id: String(w.id), accountId: w.author?.accountId || '', author: w.author?.displayName || '', started: w.started,
+        time: formatDuration(w.timeSpentSeconds || 0), seconds: w.timeSpentSeconds || 0,
+        values: Object.values(valuesOf(w, cfg)).map((v) => v.label), comment: adfText(w.comment),
+      })).sort((a, b) => String(a.started).localeCompare(String(b.started))),
+    };
+  } catch (e) { return fail(e); }
+}
+
+/** Usuniecie worklogu jako uzytkownik (uprawnienia Jira: Delete own / all worklogs); szacunek pozostaly - auto. */
+export async function deleteWorklog(jira, issueKey, worklogId) {
+  try {
+    if (!ISSUE_KEY.test(issueKey || '') || !/^\d+$/.test(String(worklogId || ''))) return { error: 'Invalid worklog' };
+    await jira('DELETE', `/rest/api/3/issue/${issueKey}/worklog/${worklogId}?adjustEstimate=auto`);
+    return { ok: true };
   } catch (e) { return fail(e); }
 }

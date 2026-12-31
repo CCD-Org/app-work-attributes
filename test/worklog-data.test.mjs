@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collectWorklogs, jiraClient, loadExport, loadTimesheet, worklogJql } from '../src/lib/worklog-data.js';
+import { collectWorklogs, dayWorklogs, deleteWorklog, jiraClient, loadExport, loadTimesheet, worklogJql } from '../src/lib/worklog-data.js';
 
 const CFG = { version: 3, fields: [{ id: 'produkt', label: 'Product', active: true, options: [{ id: 'a', label: 'Prod A', active: true }], rules: [], jiraField: { id: 'customfield_9', name: 'Product' } }] };
 const issue = (id, key, extra = {}) => ({ id, key, fields: { summary: `S ${key}`, project: { key: 'P', name: 'Proj' }, issuetype: { subtask: false, hierarchyLevel: 0 }, ...extra } });
@@ -88,4 +88,28 @@ test('jiraClient: Jira error message surfaced', async () => {
   await assert.rejects(jira('POST', '/x', {}), /Jira: Bad JQL/);
   const ok = jiraClient(async () => ({ ok: true, status: 204 }));
   assert.equal(await ok('PUT', '/y', {}), null);
+});
+
+test('day worklogs (FRG-45): only the worklog day, sorted, values and comment; delete as user', async () => {
+  const cfg = { version: 3, fields: [{ id: 'k', label: 'Klient', active: true, options: [{ id: 'enea', label: 'Enea', active: true }], rules: [] }] };
+  const paths = [];
+  const { jira, calls } = fake({
+    'GET /rest/api/3/issue/P-2/worklog': (_, path) => { paths.push(path); return { total: 3, worklogs: [
+      { ...wl('31', '2', 'me', '2026-12-04T13:00:00.000+0100', 1800), properties: [{ key: 'work-attributes', value: { k: { id: 'enea', label: 'x' } } }],
+        comment: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'review' }] }] } },
+      wl('30', '2', 'other', '2026-12-04T08:00:00.000+0100', 3600),
+      wl('32', '2', 'me', '2026-12-05T00:30:00.000+0100', 600),
+    ] }; },
+    'DELETE /rest/api/3/issue/P-2/worklog/31': null,
+  });
+  const r = await dayWorklogs(jira, cfg, 'P-2', '2026-12-04');
+  assert.equal(r.error, undefined, r.error);
+  assert.deepEqual(r.worklogs.map((w) => [w.id, w.accountId, w.time]), [['30', 'other', '1h'], ['31', 'me', '30m']]);
+  assert.deepEqual(r.worklogs[1].values, ['Enea']);
+  assert.equal(r.worklogs[1].comment, 'review');
+  assert.match(paths[0], /startedAfter=\d+&startedBefore=\d+/);
+  assert.deepEqual(await deleteWorklog(jira, 'P-2', '31'), { ok: true });
+  assert.ok(calls.includes('DELETE /rest/api/3/issue/P-2/worklog/31'));
+  assert.match((await deleteWorklog(jira, 'P-2', '31; x')).error, /Invalid/);
+  assert.match((await dayWorklogs(jira, cfg, 'bad key', '2026-12-04')).error, /Invalid/);
 });

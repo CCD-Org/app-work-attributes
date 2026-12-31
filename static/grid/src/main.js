@@ -45,9 +45,9 @@ function cells(tr, days, values, today, label, logKey = '') {
     const td = el('td', { class: `num${info.weekend ? ' weekend' : ''}${d === today ? ' today' : ''}`, text: logKey ? '' : fmt(s) });
     if (s) td.title = `${label} - ${d}: ${fmt(s)} h`;
     if (logKey) {
-      const what = `Log work on ${logKey}, ${d}`;
+      const what = `Log or delete work on ${logKey}, ${d}`;
       const btn = el('button', { class: 'log', type: 'button', 'aria-label': s ? `${fmt(s)} h. ${what}` : what, text: fmt(s) });
-      btn.title = s ? `${fmt(s)} h - click to log more` : what;
+      btn.title = s ? `${fmt(s)} h - click to see, delete or log more` : `Log work on ${logKey}, ${d}`;
       btn.addEventListener('click', () => events.emit('work-attributes-grid:log', { issueKey: logKey, date: d }));
       td.classList.add('loggable');
       td.append(btn);
