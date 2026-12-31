@@ -103,9 +103,14 @@ export async function issuesById(jira, ids, cfg, over, known = {}) {
   }));
 }
 
-/** JQL for the selected people's worklogs in the period (account ids already validated by normalizeAccountIds). */
+const shiftDay = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** JQL for issues with the selected people's worklogs (account ids already validated by normalizeAccountIds).
+ * worklogAuthor = who logged the time (not the assignee). worklogDate is in the viewer's time zone, the Timesheet day is
+ * the worklog's own date - so a day of margin each side; worklogs are then filtered exactly by author and date.
+ * Jira checks both conditions separately per issue, so the result can include extra issues (filtered out), never fewer. */
 export const worklogJql = (authors, from, to) =>
-  `worklogAuthor in (${authors.map((a) => `"${a}"`).join(',')}) AND worklogDate >= "${from}" AND worklogDate <= "${to}"`;
+  `worklogAuthor in (${authors.map((a) => `"${a}"`).join(',')}) AND worklogDate >= "${shiftDay(from, -1)}" AND worklogDate <= "${shiftDay(to, 1)}"`;
 
 // Selected people: JQL finds only their issues with worklogs in the period, then only those issues' worklogs.
 async function byPeople(jira, from, to, cfg, authors, over) {

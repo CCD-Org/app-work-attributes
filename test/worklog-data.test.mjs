@@ -17,9 +17,10 @@ function fake(routes) {
   return { jira, calls };
 }
 
-test('worklogJql: authors quoted, inclusive period', () => {
+test('worklogJql: authors quoted, period widened by a day each side (time zones)', () => {
   assert.equal(worklogJql(['a1', 'qm:b-2'], '2026-12-01', '2026-12-31'),
-    'worklogAuthor in ("a1","qm:b-2") AND worklogDate >= "2026-12-01" AND worklogDate <= "2026-12-31"');
+    'worklogAuthor in ("a1","qm:b-2") AND worklogDate >= "2026-11-30" AND worklogDate <= "2027-01-01"');
+  assert.match(worklogJql(['a'], '2027-03-01', '2027-03-31'), /worklogDate >= "2027-02-28" AND worklogDate <= "2027-04-01"/);
 });
 
 test('selected people: JQL + issue worklogs only; others and out-of-range dropped; no /worklog/updated scan', async () => {
